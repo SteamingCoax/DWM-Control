@@ -49,15 +49,12 @@ jobs:
         run: npm test
 
   # The interface served over the network, driven by real browsers against the real
-  # server on simulated meters. Chromium is required. Firefox and WebKit report
-  # without blocking until each has been seen green here once; then drop
-  # continue-on-error so all three are required.
+  # server on simulated meters.
   browser:
     name: Browser tests (${{ matrix.browser }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: test
-    continue-on-error: ${{ matrix.browser != 'chromium' }}
     strategy:
       fail-fast: false
       matrix:
