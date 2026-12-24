@@ -118,7 +118,8 @@ describe('as a process', () => {
 
     const port = await freePort();
     const server = run(['run', '--port', String(port), '--bind', '127.0.0.1']);
-    await waitFor(() => /is serving on port/.test(server.out) || server.child.exitCode !== null, 15000, 'server start');
+    // The fingerprint is printed after the address list, so wait for the fingerprint itself.
+    await waitFor(() => /Certificate fingerprint/.test(server.out) || server.child.exitCode !== null, 15000, 'server start');
     assert.match(server.out, new RegExp(`is serving on port ${port}`));
     assert.match(server.out, /Certificate fingerprint \(SHA-256\): ([0-9A-F]{2}:){31}[0-9A-F]{2}/);
 
@@ -143,7 +144,9 @@ describe('as a process', () => {
     assert.equal(server.out.includes(key.split('\n')[1]), false, 'the private key is never printed');
 
     const plain = run(['run', '--port', String(port), '--bind', '127.0.0.1', '--no-encrypt']);
-    await waitFor(() => /is serving on port/.test(plain.out) || plain.child.exitCode !== null, 15000, 'plain server start');
+    // The warning is printed after the address list, so wait for the warning itself.
+    await waitFor(() => /NOT encrypted/.test(plain.out) || plain.child.exitCode !== null, 15000, 'plain server start');
+    assert.match(plain.out, /is serving on port/);
     assert.match(plain.out, /NOT encrypted/);
     assert.equal((await request(`http://127.0.0.1:${port}`, '/login')).status, 200);
     plain.child.kill('SIGTERM');
