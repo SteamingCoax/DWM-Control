@@ -17,3 +17,17 @@ rm -f /etc/udev/rules.d/49-dwm.rules /etc/udev/rules.d/49-dwm-dfu.rules
 if command -v udevadm >/dev/null 2>&1; then
     udevadm control --reload-rules 2>/dev/null || true
 fi
+
+# Remove the headless network server command and its service template.
+# Not during an upgrade (dpkg runs this script with "upgrade" first): a server that is
+# enabled on a headless computer has to survive the new version being installed.
+if [ "$1" != "upgrade" ]; then
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl stop 'dwm-control-server@*.service' 2>/dev/null || true
+        systemctl disable 'dwm-control-server@*.service' 2>/dev/null || true
+    fi
+    rm -f /usr/bin/dwm-control-server /lib/systemd/system/dwm-control-server@.service
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl daemon-reload 2>/dev/null || true
+    fi
+fi

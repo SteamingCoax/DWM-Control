@@ -43,9 +43,82 @@ jobs:
           node --check preload.js
           node --check renderer.js
           for f in renderer/modules/*.js; do node --check "$f"; done
+          find lib -name '*.js' -print0 | xargs -0 -n1 node --check
 
       - name: Unit tests
         run: npm test
+
+  # The interface served over the network, driven by real browsers against the real
+  # server on simulated meters. Chromium is required. Firefox and WebKit report
+  # without blocking until each has been seen green here once; then drop
+  # continue-on-error so all three are required.
+  browser:
+    name: Browser tests (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: test
+    continue-on-error: ${{ matrix.browser != 'chromium' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install ${{ matrix.browser }}
+        run: npx playwright install --with-deps ${{ matrix.browser }}
+
+      - name: Browser tests
+        run: npm run test:e2e
+        env:
+          DWM_E2E_BROWSER: ${{ matrix.browser }}
+
+  # The real desktop app with network access switched on from its Settings dialog.
+  desktop:
+    name: Desktop app tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Cache Electron download
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/electron
+          key: electron-linux-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Chromium and Electron
+        run: |
+          npx playwright install --with-deps chromium
+          npx install-electron
+
+      - name: Desktop app tests
+        run: xvfb-run -a node --test e2e/desktop.e2e.js
+        env:
+          DWM_E2E_DESKTOP: '1'
 
   package:
     name: Packaging dry run
@@ -92,6 +165,12 @@ jobs:
           npx --yes @electron/asar list "$APP_DIR/resources/app.asar" | grep -E '^/(main\.js|preload\.js|renderer\.js|index\.html)$'
           # The renderer loads the protocol layer from dwm-core's browser bundle.
           npx --yes @electron/asar list "$APP_DIR/resources/app.asar" | grep -q '^/node_modules/dwm-core/dist/dwm-protocol\.browser\.js$'
+          # Network access: the shared core, the server module and the page it serves.
+          for f in /lib/core/app-core.js /lib/remote-access/server.js /lib/remote-access/client/login.html /lib/web/headless.js /lib/web/client/bridge.js; do
+            npx --yes @electron/asar list "$APP_DIR/resources/app.asar" | grep -qx "$f" || { echo "$f missing from app.asar" >&2; exit 1; }
+          done
+          # Tests and their browser driver must not ship.
+          if npx --yes @electron/asar list "$APP_DIR/resources/app.asar" | grep -E '^/(test|e2e)/|^/node_modules/playwright'; then echo "test files packaged" >&2; exit 1; fi
           UNPACKED="$(find "$APP_DIR/resources/app.asar.unpacked" -name '*.node' | head -n 1)"
           [ -n "$UNPACKED" ] || { echo "serialport prebuild not asarUnpacked" >&2; exit 1; }
           echo "OK: $UNPACKED"
@@ -115,4 +194,13 @@ jobs:
           grep -q "49-dwm.rules" dist/postinst || { echo "postinst: udev rules missing" >&2; exit 1; }
           grep -q "/usr/bin/dwm-control" dist/postrm || { echo "postrm: launcher link removal missing" >&2; exit 1; }
           grep -q "49-dwm.rules" dist/postrm || { echo "postrm: udev cleanup missing" >&2; exit 1; }
+          grep -q "/usr/bin/dwm-control-server" dist/postinst || { echo "postinst: headless launcher missing" >&2; exit 1; }
+          grep -q "dwm-control-server@.service" dist/postinst || { echo "postinst: service unit missing" >&2; exit 1; }
+          grep -q "/usr/bin/dwm-control-server" dist/postrm || { echo "postrm: headless launcher removal missing" >&2; exit 1; }
           echo "OK: deb maintainer scripts"
+
+      # The packaged app must also run with no display, as it does on a headless Raspberry Pi.
+      - name: Packaged app runs headless
+        run: |
+          APP_DIR="$(find dist -maxdepth 1 -type d -name 'linux-unpacked' | head -n 1)"
+          env -u DISPLAY ELECTRON_RUN_AS_NODE=1 "$APP_DIR/dwm-control" "$APP_DIR/resources/app.asar/lib/web/headless.js" --help | grep -q "set-password"

@@ -80,6 +80,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('accessibility-support-changed', l);
   },
 
+  // Network access (Settings > Network). Only this window can change these settings.
+  networkGetState: () => ipcRenderer.invoke('network-get-state'),
+  networkUpdate: (patch) => ipcRenderer.invoke('network-update', patch),
+  networkSetPassword: (password) => ipcRenderer.invoke('network-set-password', password),
+  networkSignOutAll: () => ipcRenderer.invoke('network-sign-out-all'),
+
   // Native menu action relay
   onMenuAction: (channel, callback) => {
     const MENU_CHANNELS = [

@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex">
+    <title>{{appName}} - Sign in</title>
+    <link rel="icon" href="/favicon.ico">
+    <link rel="stylesheet" href="/web/login.css">
+</head>
+<body>
+    <main class="login-card">
+        {{icon}}
+        <h1>{{appName}}</h1>
+        <p class="login-lead">Enter the network access password set on the host computer.</p>
+        <form id="login-form" novalidate>
+            <label for="login-password">Password</label>
+            <input type="password" id="login-password" name="password" autocomplete="current-password"
+                   required maxlength="256" autofocus aria-describedby="login-message">
+            <button type="submit" id="login-submit">Sign in</button>
+            <p id="login-message" class="login-message" role="alert" aria-live="assertive"></p>
+        </form>
+        <p id="login-insecure" class="login-note" hidden>This connection is not encrypted. Use it only on a network you trust.</p>
+    </main>
+    <script src="/web/login.js"></script>
+</body>
+</html>

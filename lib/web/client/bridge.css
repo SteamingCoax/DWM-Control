@@ -1,0 +1,33 @@
+/* DWM Control in a browser over the network: what is hidden or dimmed there.
+   Loaded only by the network server, never by the desktop app. The badge, notices and
+   connection banner are styled by the remote-access module's own stylesheet. */
+
+/* App updates and driver installs belong to the host computer. */
+html[data-remote] #update-panel,
+html[data-remote] #settings-check-updates,
+html[data-remote] #install-driver-btn {
+  display: none !important;
+}
+
+/* Controls the host has turned off for remote connections. The server refuses the
+   action in any case; dimming them just says so before the click. */
+html.remote-no-meterSettings [data-meter-action="cfg-avgw"],
+html.remote-no-meterSettings [data-meter-action="cfg-bright"],
+html.remote-no-meterSettings [data-meter-action="save-name"],
+html.remote-no-meterSettings [data-meter-action="sys-save"],
+html.remote-no-meterSettings [data-meter-action="identify-meter"],
+html.remote-no-meterSettings select[id$="-cfg-elem"],
+html.remote-no-meterSettings select[id$="-cfg-eval"],
+html.remote-no-meterSettings select[id$="-cfg-etype"],
+html.remote-no-meterSettings select[id$="-cfg-range"],
+html.remote-no-meterRestart [data-meter-action="sys-rst"],
+html.remote-no-firmware [data-meter-action="sys-dfu"],
+html.remote-no-firmware [data-meter-action="enter-dfu-from-update"],
+html.remote-no-firmware #upload-btn,
+html.remote-no-firmware #select-file-btn,
+html.remote-no-firmware #download-latest-btn,
+html.remote-no-firmware #file-upload-area,
+html.remote-no-rawCommands [data-meter-action="send-raw"] {
+  opacity: 0.45;
+  pointer-events: none;
+}

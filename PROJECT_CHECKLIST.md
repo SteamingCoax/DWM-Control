@@ -35,6 +35,18 @@
 - [ ] Reset Power Statistics (Setup on meter side API first).
 - [ ] Add in meter version detection and recommend firmware update.
 
+## Network Access
+- [x] Serve the interface to browsers on the local network (Settings > Network, off by default)
+- [x] Password sign-in, encrypted by default with a per-install certificate
+- [x] Per-category remote control switches and "Allow everything" (view only by default)
+- [x] Several clients share one meter connection without disturbing each other
+- [x] Headless mode and service for computers without a screen (`dwm-control-server`)
+- [x] Automated tests: unit, server integration, real browsers, real desktop app, ARM64 build under emulation
+- [ ] Verify with real meters from a phone and a second computer (RELEASE_CHECKLIST tier 2)
+- [ ] Verify on a real Raspberry Pi, headless, with the arm64 deb
+- [ ] Verify with Windows and macOS as the host
+- [ ] See Firefox and WebKit browser jobs green in CI, then make them required
+
 ## Hardware Validation
 - [x] Connect to real DWM device over serial
 - [x] Verify `Refresh All` populates identity, name, commands, power info, snapshot
