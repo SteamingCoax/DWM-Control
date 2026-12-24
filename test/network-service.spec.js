@@ -76,7 +76,10 @@ describe('config', () => {
     const dir = path.join(tmp, 'cfg');
     saveConfig(dir, { enabled: true, port: 9001, permissions: { firmware: true } });
     const file = configPath(dir);
-    if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    if (process.platform !== 'win32') {
+      assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+      assert.equal(fs.statSync(dir).mode & 0o777, 0o700, 'a settings folder made here is the owner\'s alone');
+    }
     assert.equal(loadConfig(dir).port, 9001);
     assert.equal(loadConfig(dir).permissions.firmware, true);
     assert.deepEqual(fs.readdirSync(dir), ['network-access.json'], 'no temporary file left behind');

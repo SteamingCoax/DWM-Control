@@ -120,7 +120,7 @@ journalctl -u dwm-control-server@$USER -n 20             # addresses and certifi
 
 The user running it must be in the `dialout` group (and `plugdev` for firmware updates). Run either the desktop app or the service on one computer, not both, since each would claim the meters. From a source checkout the same server starts with `npm run serve -- run`.
 
-Tested with Chromium and WebKit; Firefox runs in CI. Any current browser works; there is nothing to install on the remote device.
+Tested in Chromium, Firefox and WebKit (Safari's engine). Any current browser works; there is nothing to install on the remote device.
 
 ### In-App Updates
 - Header button lets users check for updates manually

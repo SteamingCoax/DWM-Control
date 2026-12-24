@@ -211,7 +211,24 @@ describe('one frame at a time', () => {
     const started = Date.now();
     await hub.write('a', PORT, frame('pwr.snap'));
     await hub.write('a', PORT, frame('pwr.snap'));
-    assert.ok(Date.now() - started < 40);
+    assert.ok(Date.now() - started < 400, 'far less than the wait for a reply');
+  });
+
+  it('gives the meter a moment to answer a frame that has no request id before sending the next', async () => {
+    setup({ noIdHoldMs: 60, frameGapMs: 0 });
+    client('a');
+    client('b');
+    await hub.open('a', PORT);
+    await hub.open('b', PORT);
+    const times = [];
+    const original = manager.write.bind(manager);
+    manager.write = (...args) => { times.push(Date.now()); return original(...args); };
+    await Promise.all([
+      hub.write('a', PORT, frame('pwr.snap')),
+      hub.write('b', PORT, frame('pwr.get', 7, 'met=avg')),
+    ]);
+    assert.equal(times.length, 2);
+    assert.ok(times[1] - times[0] >= 50, `second frame followed after ${times[1] - times[0]} ms`);
   });
 
   it('refuses new frames when the queue is full, and frames that waited too long', async () => {

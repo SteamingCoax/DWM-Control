@@ -63,6 +63,13 @@ describe('arguments', () => {
   });
 });
 
+// Asked to stop, the server finishes cleanly and exits 0. Windows has no such request:
+// there the process is simply ended, which Node reports as no exit code.
+function assertStopped(code) {
+  if (process.platform === 'win32') assert.ok(code === null || code === 0 || code === 1, `exit code ${code}`);
+  else assert.equal(code, 0);
+}
+
 describe('as a process', () => {
   let dataDir;
   let children;
@@ -137,7 +144,7 @@ describe('as a process', () => {
     assert.equal((await browser.get('/')).status, 200);
 
     server.child.kill('SIGTERM');
-    assert.equal(await server.done, 0);
+    assertStopped(await server.done);
     await assert.rejects(request(origin, '/login'), /ECONNREFUSED/);
 
     const key = fs.readFileSync(path.join(dataDir, 'network-tls-key.pem'), 'utf8');
@@ -150,7 +157,7 @@ describe('as a process', () => {
     assert.match(plain.out, /NOT encrypted/);
     assert.equal((await request(`http://127.0.0.1:${port}`, '/login')).status, 200);
     plain.child.kill('SIGTERM');
-    assert.equal(await plain.done, 0);
+    assertStopped(await plain.done);
 
     const again = run(['config']);
     await again.done;

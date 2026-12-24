@@ -41,11 +41,12 @@
 - [x] Per-category remote control switches and "Allow everything" (view only by default)
 - [x] Several clients share one meter connection without disturbing each other
 - [x] Headless mode and service for computers without a screen (`dwm-control-server`)
-- [x] Automated tests: unit, server integration, real browsers, real desktop app, ARM64 build under emulation
+- [x] Automated tests: unit, server integration, real browsers (Chromium, Firefox, WebKit), real desktop app, ARM64 build under emulation
+- [x] Windows and macOS as the host, without meters: unit, browser, desktop and packaged-app suites run on both in CI
+- [x] Linux package installed for real: launcher, service file, headless run as an ordinary user, clean removal
 - [ ] Verify with real meters from a phone and a second computer (RELEASE_CHECKLIST tier 2)
 - [ ] Verify on a real Raspberry Pi, headless, with the arm64 deb
-- [ ] Verify with Windows and macOS as the host
-- [ ] See Firefox and WebKit browser jobs green in CI, then make them required
+- [ ] Verify with real meters on a Windows and a macOS host (signed release build)
 
 ## Hardware Validation
 - [x] Connect to real DWM device over serial

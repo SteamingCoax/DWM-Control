@@ -49,15 +49,12 @@ jobs:
         run: npm test
 
   # The interface served over the network, driven by real browsers against the real
-  # server on simulated meters. Chromium is required. Firefox and WebKit report
-  # without blocking until each has been seen green here once; then drop
-  # continue-on-error so all three are required.
+  # server on simulated meters.
   browser:
     name: Browser tests (${{ matrix.browser }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: test
-    continue-on-error: ${{ matrix.browser != 'chromium' }}
     strategy:
       fail-fast: false
       matrix:
@@ -119,6 +116,64 @@ jobs:
         run: xvfb-run -a node --test e2e/desktop.e2e.js
         env:
           DWM_E2E_DESKTOP: '1'
+
+  # The same suites on a Windows and a macOS host: the unit and server tests, a real
+  # browser against the network server, and the real desktop app with network access on.
+  # (No meters: everything a host can do without hardware.)
+  cross-platform:
+    name: Tests on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Install Chromium and Electron
+        run: |
+          npx playwright install chromium
+          npx install-electron
+
+      - name: Browser tests
+        run: npm run test:e2e
+
+      - name: Desktop app tests
+        run: node --test e2e/desktop.e2e.js
+        env:
+          DWM_E2E_DESKTOP: '1'
+
+      # The app as a user gets it: code inside app.asar, serialport and dfu-util unpacked
+      # beside it. No signing, no installer, no publish.
+      - name: Build the unpacked app
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            COPYFILE_DISABLE=1 CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac dir --publish=never -c.mac.notarize=false
+          else
+            npx electron-builder --win dir --publish=never
+          fi
+
+      - name: Packaged app tests
+        run: node --test e2e/packaged.e2e.js
+        env:
+          DWM_E2E_PACKAGED: dist
 
   package:
     name: Packaging dry run
@@ -198,6 +253,14 @@ jobs:
           grep -q "dwm-control-server@.service" dist/postinst || { echo "postinst: service unit missing" >&2; exit 1; }
           grep -q "/usr/bin/dwm-control-server" dist/postrm || { echo "postrm: headless launcher removal missing" >&2; exit 1; }
           echo "OK: deb maintainer scripts"
+
+      # The packaged app in a window: serial library found, interface served out of app.asar.
+      - name: Packaged app tests
+        run: |
+          npx playwright install-deps chromium
+          xvfb-run -a node --test e2e/packaged.e2e.js
+        env:
+          DWM_E2E_PACKAGED: dist
 
       # The packaged app must also run with no display, as it does on a headless Raspberry Pi.
       - name: Packaged app runs headless

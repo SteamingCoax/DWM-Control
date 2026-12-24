@@ -122,10 +122,12 @@ describe('desktop app', { skip: enabled ? false : 'set DWM_E2E_DESKTOP=1 (needs 
     assert.match(shown, /^This computer's certificate, SHA-256 fingerprint: ([0-9A-F]{2}:){31}[0-9A-F]{2}$/);
 
     const keyFile = path.join(tmp, 'user-data', 'network-tls-key.pem');
-    assert.equal(fs.statSync(keyFile).mode & 0o777, 0o600);
+    // Windows has no owner-only file mode; there the files are protected by the user profile's own permissions.
+    const ownerOnly = (file) => process.platform === 'win32' || (fs.statSync(file).mode & 0o777) === 0o600;
+    assert.ok(ownerOnly(keyFile), 'the private key is readable by its owner only');
     const saved = fs.readFileSync(path.join(tmp, 'user-data', 'network-access.json'), 'utf8');
     assert.equal(saved.includes(password), false, 'the password itself is never written down');
-    assert.equal(fs.statSync(path.join(tmp, 'user-data', 'network-access.json')).mode & 0o777, 0o600);
+    assert.ok(ownerOnly(path.join(tmp, 'user-data', 'network-access.json')), 'settings are readable by their owner only');
     await win.screenshot({ path: path.join(os.tmpdir(), 'dwm-desktop-network-tab.png') });
   });
 
@@ -181,6 +183,40 @@ describe('desktop app', { skip: enabled ? false : 'set DWM_E2E_DESKTOP=1 (needs 
     for (const channel of ['network-update', 'network-set-password', 'network-get-state', 'network-sign-out-all', 'select-hex-file', 'install-update']) {
       assert.equal((await browser.post(`/api/rpc/${channel}`, { args: [{ enabled: false }] })).status, 404, channel);
     }
+  });
+
+  it('still runs the rest of the app: demo meters, every tab, the firmware device check', async () => {
+    // Demo mode gives two meters without hardware; they go through the same cards, gauges and polling.
+    await win.click('#settings-tab-general');
+    await win.check('#general-demo-mode');
+    await win.keyboard.press('Escape');
+    await win.locator('#app-settings-dialog').waitFor({ state: 'hidden' });
+    const steady = win.locator('#meter-demo-steady-gauge-sr-L');
+    const voice = win.locator('#meter-demo-voice-gauge-sr-L');
+    await steady.filter({ hasText: /watts of .* full scale/ }).waitFor({ timeout: 15000 });
+    await voice.filter({ hasText: /watts of .* full scale/ }).waitFor({ timeout: 15000 });
+    const first = await voice.innerText();
+    await win.waitForFunction((before) => document.getElementById('meter-demo-voice-gauge-sr-L').textContent !== before, first, { timeout: 15000 });
+
+    for (const tab of ['firmware', 'deembed', 'siteview', 'control']) {
+      await win.click(`#tab-${tab}`);
+      await win.locator(`#${tab}-panel`).waitFor({ state: 'visible' });
+      assert.equal(await win.getAttribute(`#tab-${tab}`, 'aria-selected'), 'true', tab);
+    }
+
+    // The firmware tab asks the main process for update-mode devices. None is attached
+    // (and a source checkout may have no dfu-util at all): either way it answers and the
+    // button comes back.
+    await win.click('#tab-firmware');
+    await win.click('#refresh-devices-btn');
+    await win.locator('#refresh-devices-btn:not([disabled])').waitFor({ timeout: 15000 });
+    await win.click('#tab-control');
+
+    await win.click('#settings-button');
+    await win.click('#settings-tab-general');
+    await win.uncheck('#general-demo-mode');
+    await steady.waitFor({ state: 'detached', timeout: 10000 });
+    await win.click('#settings-tab-network');
   });
 
   it('stops serving the moment the owner turns it off, and reported no errors throughout', async () => {
