@@ -272,6 +272,31 @@ describe('latest release', () => {
     assert.equal(fs.existsSync(path.join(service.downloadsDir, 'a.hex')), false);
   });
 
+  it('a download whose file cannot be written is reported, whatever the server answers', async () => {
+    const unwritable = path.join(service.downloadsDir, 'no-such-folder', 'a.hex');
+    for (const route of [
+      { status: 200, body: HEX },
+      { status: 302, headers: { location: 'https://dl.example/a' } },
+      { status: 500, body: '' },
+    ]) {
+      service.https = fakeHttps({ 'https://dl.example/a': route });
+      await assert.rejects(service.downloadFile('https://dl.example/a', unwritable), /ENOENT|too many redirects|status 500/);
+    }
+  });
+
+  it('a failed download has let go of its file by the time it reports', async () => {
+    fs.mkdirSync(service.downloadsDir, { recursive: true });
+    for (let i = 0; i < 25; i++) {
+      const target = path.join(service.downloadsDir, `gone-${i}`, 'a.hex');
+      fs.mkdirSync(path.dirname(target));
+      service.https = fakeHttps({ 'https://dl.example/a': { status: 404, body: '' } });
+      await assert.rejects(service.downloadFile('https://dl.example/a', target), /status 404/);
+      // Removing the folder straight away must not trip over a file still being opened.
+      fs.rmSync(path.dirname(target), { recursive: true, force: true });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+
   it('reports a release without firmware and an API failure', async () => {
     service.https = fakeHttps({ [API]: { status: 200, body: JSON.stringify({ tag_name: 'v1', assets: [{ name: 'notes.txt' }] }) } });
     await assert.rejects(service.downloadLatestFirmware(), /No \.hex file found/);
