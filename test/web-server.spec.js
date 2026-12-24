@@ -87,6 +87,24 @@ describe('before signing in', () => {
     }
   });
 
+  it('refuses a request that carries two Host headers', async () => {
+    const send = (hosts) => new Promise((resolve, reject) => {
+      const secure = s.origin.startsWith('https');
+      const socket = secure ? tls.connect({ port: s.port, host: '127.0.0.1', rejectUnauthorized: false }) : net.connect(s.port, '127.0.0.1');
+      let out = '';
+      socket.on(secure ? 'secureConnect' : 'connect', () => {
+        socket.write(`GET /login HTTP/1.1\r\n${hosts.map((h) => `Host: ${h}\r\n`).join('')}Connection: close\r\n\r\n`);
+      });
+      socket.on('data', (chunk) => { out += chunk; });
+      socket.on('close', () => resolve(Number(/^HTTP\/1\.1 (\d{3})/.exec(out)[1])));
+      socket.on('error', reject);
+    });
+    assert.equal(await send([`127.0.0.1:${s.port}`]), 200);
+    assert.equal(await send([`127.0.0.1:${s.port}`, 'evil.example.com']), 400);
+    assert.equal(await send(['evil.example.com', `127.0.0.1:${s.port}`]), 403, 'the first one is judged first');
+    assert.equal(await send([`127.0.0.1:${s.port}`, `127.0.0.1:${s.port}`]), 400);
+  });
+
   it('refuses callers from public addresses unless the owner allows them', async () => {
     const call = (address) => new Promise((resolve) => {
       const res = {
