@@ -13,6 +13,9 @@ the release PR or the GitHub release notes. Nothing ships with an unchecked box.
       asar-unpacked, network-access files are packaged, the packaged app starts headless.
 - [ ] Browser tests pass in Chromium (`npm run test:e2e`); Firefox and WebKit jobs reviewed.
 - [ ] Desktop app tests pass (`DWM_E2E_DESKTOP=1 xvfb-run -a node --test e2e/desktop.e2e.js`).
+- [ ] `Tests on windows-latest` and `Tests on macos-latest` pass: unit, browser, desktop and
+      packaged-app suites on those hosts (packaged: serial library loads, bundled dfu-util runs,
+      the interface is served out of `app.asar`).
 
 ## Tier 2: dev mode against real hardware (`npm run dev`)
 

@@ -162,6 +162,22 @@ jobs:
         env:
           DWM_E2E_DESKTOP: '1'
 
+      # The app as a user gets it: code inside app.asar, serialport and dfu-util unpacked
+      # beside it. No signing, no installer, no publish.
+      - name: Build the unpacked app
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            COPYFILE_DISABLE=1 CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac dir --publish=never -c.mac.notarize=false
+          else
+            npx electron-builder --win dir --publish=never
+          fi
+
+      - name: Packaged app tests
+        run: node --test e2e/packaged.e2e.js
+        env:
+          DWM_E2E_PACKAGED: dist
+
   package:
     name: Packaging dry run
     runs-on: ubuntu-latest
@@ -240,6 +256,14 @@ jobs:
           grep -q "dwm-control-server@.service" dist/postinst || { echo "postinst: service unit missing" >&2; exit 1; }
           grep -q "/usr/bin/dwm-control-server" dist/postrm || { echo "postrm: headless launcher removal missing" >&2; exit 1; }
           echo "OK: deb maintainer scripts"
+
+      # The packaged app in a window: serial library found, interface served out of app.asar.
+      - name: Packaged app tests
+        run: |
+          npx playwright install-deps chromium
+          xvfb-run -a node --test e2e/packaged.e2e.js
+        env:
+          DWM_E2E_PACKAGED: dist
 
       # The packaged app must also run with no display, as it does on a headless Raspberry Pi.
       - name: Packaged app runs headless

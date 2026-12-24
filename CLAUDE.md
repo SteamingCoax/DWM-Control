@@ -18,6 +18,7 @@ DWM_OPEN_DEVTOOLS=1 npm run dev   # open DevTools on launch
 npm test                    # node --test "test/**/*.spec.js" (built-in node:test runner)
 npm run test:e2e            # real browser against the network server on simulated meters (DWM_E2E_BROWSER=chromium|firefox|webkit; needs `npx playwright install <browser>`)
 DWM_E2E_DESKTOP=1 xvfb-run -a node --test e2e/desktop.e2e.js   # the real Electron app with network access on (Linux; drop xvfb-run on a desktop)
+DWM_E2E_PACKAGED=dist node --test e2e/packaged.e2e.js           # the packaged app (build first: npx electron-builder --dir); serial library, dfu-util and serving out of app.asar
 npm run serve -- run        # headless server from source (lib/web/headless.js); `npm run serve:sim` serves two simulated meters, password "sim-password"
 ```
 
@@ -39,7 +40,7 @@ npm run release:republish -- 1.2.3   # re-run CI on an existing tag
 
 Requires a clean tree and an authenticated `gh`. Maintainer details are in `.internal/release-reference.md`.
 
-CI: `.github/workflows/ci.yml` runs on every PR and push to `main` (GitHub-hosted only): syntax check of every renderer/main/lib file, `npm test`, the browser tests in Chromium, Firefox and WebKit, the desktop app tests under xvfb, and an unpacked Linux packaging dry run that verifies the `files`/`asarUnpack` config and that the packaged app starts headless. `release.yml` runs only on `v*` tags and manual dispatch.
+CI: `.github/workflows/ci.yml` runs on every PR and push to `main` (GitHub-hosted only): syntax check of every renderer/main/lib file, `npm test`, the browser tests in Chromium, Firefox and WebKit, the desktop app tests under xvfb, the unit, browser, desktop and packaged-app tests again on `windows-latest` and `macos-latest`, and an unpacked Linux packaging dry run that verifies the `files`/`asarUnpack` config, runs the packaged-app tests, and checks that the packaged app starts headless. `release.yml` runs only on `v*` tags and manual dispatch.
 
 ## Architecture
 
