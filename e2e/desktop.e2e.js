@@ -122,10 +122,12 @@ describe('desktop app', { skip: enabled ? false : 'set DWM_E2E_DESKTOP=1 (needs 
     assert.match(shown, /^This computer's certificate, SHA-256 fingerprint: ([0-9A-F]{2}:){31}[0-9A-F]{2}$/);
 
     const keyFile = path.join(tmp, 'user-data', 'network-tls-key.pem');
-    assert.equal(fs.statSync(keyFile).mode & 0o777, 0o600);
+    // Windows has no owner-only file mode; there the files are protected by the user profile's own permissions.
+    const ownerOnly = (file) => process.platform === 'win32' || (fs.statSync(file).mode & 0o777) === 0o600;
+    assert.ok(ownerOnly(keyFile), 'the private key is readable by its owner only');
     const saved = fs.readFileSync(path.join(tmp, 'user-data', 'network-access.json'), 'utf8');
     assert.equal(saved.includes(password), false, 'the password itself is never written down');
-    assert.equal(fs.statSync(path.join(tmp, 'user-data', 'network-access.json')).mode & 0o777, 0o600);
+    assert.ok(ownerOnly(path.join(tmp, 'user-data', 'network-access.json')), 'settings are readable by their owner only');
     await win.screenshot({ path: path.join(os.tmpdir(), 'dwm-desktop-network-tab.png') });
   });
 
