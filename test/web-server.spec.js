@@ -501,6 +501,44 @@ describe('remote calls', () => {
     assert.equal((await browser.rpc('upload-firmware', { hexFilePath: elsewhere, deviceInfo: {} })).error, 'Invalid firmware file path.');
   });
 
+  it('answers a body that is too large cleanly, and hangs up on one that is absurd', async () => {
+    const headers = { Cookie: browser.cookie, 'Content-Type': 'application/json', 'X-Remote-Request': '1', 'X-Remote-Client': browser.clientId };
+    // Somewhat too large (a 256 KB limit): read to the end, then told so. No broken connection.
+    for (let i = 0; i < 5; i++) {
+      const response = await request(s.origin, '/api/rpc/get-app-version', { method: 'POST', headers, body: JSON.stringify({ args: ['x'.repeat(600 * 1024)] }) });
+      assert.equal(response.status, 413);
+      assert.equal(response.json.error, 'Request is too large');
+    }
+    // Declared as enormous: answered at once and the connection is closed, without reading it.
+    const started = Date.now();
+    const declared = await new Promise((resolve, reject) => {
+      const socket = tls.connect({ port: s.port, host: '127.0.0.1', rejectUnauthorized: false });
+      let out = '';
+      socket.on('secureConnect', () => socket.write(`POST /api/rpc/get-app-version HTTP/1.1\r\nHost: 127.0.0.1:${s.port}\r\nCookie: ${browser.cookie}\r\nContent-Type: application/json\r\nX-Remote-Request: 1\r\nX-Remote-Client: ${browser.clientId}\r\nContent-Length: 10000000000\r\n\r\n{"args":["`));
+      socket.on('data', (chunk) => { out += chunk; });
+      socket.on('close', () => resolve(out));
+      socket.on('error', reject);
+    });
+    assert.match(declared, /^HTTP\/1\.1 413 /);
+    assert.match(declared, /Connection: close/i);
+    assert.ok(Date.now() - started < 3000, 'closed by the server, not by a timeout');
+    // Sent without a length and never ending: cut off once it passes the ceiling.
+    const endless = await new Promise((resolve) => {
+      const socket = tls.connect({ port: s.port, host: '127.0.0.1', rejectUnauthorized: false });
+      let sent = 0;
+      const block = Buffer.alloc(64 * 1024, 0x61).toString('latin1');
+      socket.on('secureConnect', () => {
+        socket.write(`POST /api/rpc/get-app-version HTTP/1.1\r\nHost: 127.0.0.1:${s.port}\r\nCookie: ${browser.cookie}\r\nContent-Type: application/json\r\nX-Remote-Request: 1\r\nX-Remote-Client: ${browser.clientId}\r\nTransfer-Encoding: chunked\r\n\r\n`);
+        const pump = () => { if (socket.destroyed || sent > 64 * 1024 * 1024) return; sent += block.length; socket.write(`10000\r\n${block}\r\n`, () => setImmediate(pump)); };
+        pump();
+      });
+      socket.on('close', () => resolve(sent));
+      socket.on('error', () => {});
+    });
+    assert.ok(endless < 16 * 1024 * 1024, `stopped after ${endless} bytes`);
+    assert.equal(await browser.rpc('get-app-version'), s.core.appVersion, 'and the server carries on');
+  });
+
   it('stores workspaces and logs on the host, inside their folders', async () => {
     const saved = await browser.rpc('sv-ws-save', { name: 'Site', schematic: { n: 1 }, componentCount: 1 });
     assert.equal(saved.success, true);
