@@ -16,6 +16,9 @@ npm run dev:safe            # --safe-mode --disable-gpu --no-sandbox (use if the
 DWM_OPEN_DEVTOOLS=1 npm run dev   # open DevTools on launch
 
 npm test                    # node --test "test/**/*.spec.js" (built-in node:test runner)
+npm run test:e2e            # real browser against the network server on simulated meters (DWM_E2E_BROWSER=chromium|firefox|webkit; needs `npx playwright install <browser>`)
+DWM_E2E_DESKTOP=1 xvfb-run -a node --test e2e/desktop.e2e.js   # the real Electron app with network access on (Linux; drop xvfb-run on a desktop)
+npm run serve -- run        # headless server from source (lib/web/headless.js); `npm run serve:sim` serves two simulated meters, password "sim-password"
 ```
 
 Notes on tests: the suite lives in `test/*.spec.js` and is picked up by the glob, so no registration is needed. `.gitignore` excludes `test-*.js`, so never name a test file that way. Renderer code is tested under plain Node through `test/helpers/renderer-harness.js`, which installs browser-shaped globals and runs `renderer.js` plus every module through `vm` in `index.html` order; `makeControlStub()` gives a `this` for calling `DWMControl.prototype` methods without the constructor. Pure main-process helpers in `lib/` are required directly. `RELEASE_CHECKLIST.md` lists the manual tiers that run against hardware and packaged builds.
@@ -36,16 +39,27 @@ npm run release:republish -- 1.2.3   # re-run CI on an existing tag
 
 Requires a clean tree and an authenticated `gh`. Maintainer details are in `.internal/release-reference.md`.
 
-CI: `.github/workflows/ci.yml` runs on every PR and push to `main` (GitHub-hosted only): syntax check of every renderer/main file, `npm test`, and an unpacked Linux packaging dry run that verifies the `files`/`asarUnpack` config. `release.yml` runs only on `v*` tags and manual dispatch.
+CI: `.github/workflows/ci.yml` runs on every PR and push to `main` (GitHub-hosted only): syntax check of every renderer/main/lib file, `npm test`, the browser tests in Chromium, Firefox and WebKit, the desktop app tests under xvfb, and an unpacked Linux packaging dry run that verifies the `files`/`asarUnpack` config and that the packaged app starts headless. `release.yml` runs only on `v*` tags and manual dispatch.
 
 ## Architecture
 
 ### Process split
 
-- `main.js` is the entire main process: window creation, native app menu, all `ipcMain.handle` handlers, serial port ownership, dfu-util spawning, auto-updater, and Site View file/workspace/log I/O.
+- `main.js` is the Electron shell: window creation, native app menu, native dialogs, auto-updater, and the `ipcMain.handle` registrations. Everything that is not a window (serial port ownership, dfu-util spawning, Site View file/workspace/log I/O, De-Embed math) lives in `lib/core/` behind `AppCore.invoke(channel, context, ...args)`, so the desktop window and remote browsers run the same code. `SHARED_CHANNELS` in `main.js` forwards those channels to the core; handlers that need a dialog or the updater stay in `main.js` and are not reachable from a browser.
 - `preload.js` exposes `window.electronAPI` via `contextBridge`. It is the only bridge; `nodeIntegration` is off and `contextIsolation` is on. Every IPC channel must be listed here, and event channels must also be added to the allowlists in `onMenuAction` and `removeAllListeners`.
 - Renderer is classic `<script>` tags loaded in order from `index.html`. There are no ES modules or imports in the renderer.
+- Nothing under `lib/` may require `electron`: the same files run under plain Node in tests and in headless mode (`lib/web/headless.js`, started as `dwm-control-server` with `ELECTRON_RUN_AS_NODE=1`).
 - Pure, Electron-free helpers used by `main.js` (the polynomial regression math for De-Embed, dfu-util path resolution) live in `lib/` and are unit-tested directly with `node:test`.
+
+### Network access
+
+Settings › Network serves the unmodified renderer to browsers on the local network. Three layers:
+
+- `lib/core/`: `app-core.js` holds the `CHANNELS` table (each channel's handler, the permission a remote client needs, and whether a refusal throws or returns `{ notAllowed: true }`). `serial-hub.js` lets several clients share one port: ref-counted open/close, each client's `req` ids rewritten to hub-unique ids and back, one frame in flight per port, identical read frames coalesced, and a permission check on every frame a remote client writes. `command-policy.js` classifies frames into `meterSettings` / `meterRestart` / `firmware` / `files` / `rawCommands`; anything it does not recognize is `rawCommands`, so a new firmware command is refused remotely until it is classified there.
+- `lib/remote-access/`: an app-agnostic server module using only Node built-ins (no express, no socket library). Password sign-in (scrypt), sessions, rate limiting, HTTPS with a certificate generated per install (`tls-cert.js`), Host/Origin checks, CSP, static file whitelist. It knows nothing about meters; `test/remote-access-module.spec.js` enforces that. Its `README.md` documents the adapter interface and how to port it to another app (D-Win's Master Control is the intended second user). It is loaded lazily: with the feature off, the server and TLS code are never required.
+- `lib/web/`: `remote-app.js` is the DWM adapter, `headless.js` the no-window entry point, and `client/bridge.js` the browser-side `window.electronAPI` built on `window.RemoteAccess`, so renderer code cannot tell which it is talking to.
+
+Adding an IPC channel therefore means: `preload.js`, `lib/web/client/bridge.js`, and either `CHANNELS` in `lib/core/app-core.js` plus `SHARED_CHANNELS` in `main.js` (shared), or a plain `ipcMain.handle` in `main.js` with a host-only stub in the bridge. `test/bridge-parity.spec.js` fails if the bridge and preload disagree. Settings are in `network-access.json` under userData (mode 0600; password stored only as a hash); the certificate and key sit beside it. Defaults: off, HTTPS, port 8380, private addresses only, every remote-control switch off (view only).
 
 ### Renderer: one class, many prototype-extension files
 
@@ -54,7 +68,8 @@ CI: `.github/workflows/ci.yml` runs on every PR and push to `main` (GitHub-hoste
 Module responsibilities:
 
 - `extensions.js`: auto-updater UI, `loadConfig`/`saveConfig` (persisted in `localStorage` under `dwm-control-config`), output log, native menu wiring.
-- `settings.js`: Settings dialog (four tabs: General/Control/Accessibility/Updates), open/close logic, rendering and binding of all settings panels; `openSettings(tab)`.
+- `network.js`: the Network settings tab (on/off, password, port, remote-control switches, sign out all).
+- `settings.js`: Settings dialog (five tabs: General/Control/Accessibility/Updates/Network), open/close logic, rendering and binding of all settings panels; `openSettings(tab)`.
 - `demo.js`: demo mode (`config.demoMode`): two simulated meters (`demo:steady`, `demo:voice`) that live in `meterRegistry` with `isDemo: true`, answer the v2 command set in-process from `sendApiCommand`, and are skipped by discovery removal; `connectMeter`/`disconnectMeter` are wrapped here.
 - `accessibility.js`: live-region announcer, spoken readouts (Web Speech), tuning tone (Web Audio), focused-meter shortcuts and the Accessibility settings group (rendered inside the Settings dialog).
 - `control.js`: per-meter state factory (`createMeterState`) and meter card rendering/layouts.
@@ -83,7 +98,7 @@ Reference docs live in `USB API Versions/USB_API_Reference v2.md` (current) and 
 
 ### Firmware upload (DFU)
 
-`get-dfu-devices` and `upload-firmware` in `main.js` spawn `dfu-util`. `getDfuUtilPath` resolves the binary per platform: bundled under `Programs/dfu-util/` for packaged builds (unpacked from asar via `asarUnpack`), with `linux-<arch>/` subfolders that CI downloads at build time (gitignored). In dev on macOS/Linux it falls back to a system `dfu-util` on PATH. Intel HEX files are converted to `.bin` before flashing. Windows needs a WinUSB driver for the DFU device (VID 0483 / PID DF11). The in-app "install driver" action (`install-winusb-driver` in `main.js`) launches `zadig.exe`, which the NSIS installer (`build/installer.nsh`) copies from `build/zadig.exe` into the install directory. `build/install-winusb-driver.ps1` and `build/dwm-dfu-winusb.inf` are a standalone elevated install script that nothing in the app or installer invokes.
+`get-dfu-devices` and `upload-firmware` (`lib/core/firmware-service.js`) spawn `dfu-util`. `getDfuUtilPath` resolves the binary per platform: bundled under `Programs/dfu-util/` for packaged builds (unpacked from asar via `asarUnpack`), with `linux-<arch>/` subfolders that CI downloads at build time (gitignored). In dev on macOS/Linux it falls back to a system `dfu-util` on PATH. Intel HEX files are converted to `.bin` before flashing. Windows needs a WinUSB driver for the DFU device (VID 0483 / PID DF11). The in-app "install driver" action (`install-winusb-driver` in `main.js`) launches `zadig.exe`, which the NSIS installer (`build/installer.nsh`) copies from `build/zadig.exe` into the install directory. `build/install-winusb-driver.ps1` and `build/dwm-dfu-winusb.inf` are a standalone elevated install script that nothing in the app or installer invokes.
 
 ### Auto-update
 
@@ -103,6 +118,7 @@ Update checks are skipped only when `NODE_ENV=development` AND the app is not pa
 - `serialport` is never compiled locally or in CI: `build.npmRebuild` is `false` and the module's N-API prebuild works on any Electron. If a native rebuild is ever needed, `npm run rebuild` exists, but the node-gyp 9 that `electron-rebuild` pulls in needs Python < 3.12.
 - Electron 42's npm package has no install script. The binary downloads lazily on the first `npx electron` run (or `npx install-electron`), and the package requires Node >= 22.12 (`engines` in `package.json`). On Node 26 that download's unzip step exits silently after one file, leaving `node_modules/electron/dist` half-extracted, so use Node 22. Both workflows read the Node version from `.nvmrc`.
 - `Programs/` is in `build.files` and `dfu-util` is `asarUnpack`ed on every platform. The `mac` and `win` blocks also copy `Programs/` as `extraResources`; the `linux` block does not, so on Linux the binary exists only under `app.asar.unpacked`, which is where `getDfuUtilPath` looks first. If you add a binary, update both `getDfuUtilPath` and the packaging config.
-- `deb.afterInstall` / `deb.afterRemove` in `package.json` point at `build/linux-postinstall.sh` and `build/linux-postremove.sh`, and electron-builder uses them **instead of** its default after-install/after-remove templates (it does not append). Those scripts therefore carry the default steps too: the `/usr/bin/dwm-control` launcher link (via `update-alternatives`), `chrome-sandbox` permissions, desktop/mime database refresh, and then the DWM udev rules. electron-builder substitutes `${executable}` and `${sanitizedProductName}` in them and errors on any other `${name}`, so shell variables in those scripts must be written without braces. `ci.yml` builds the deb and checks the generated `postinst`/`postrm`.
+- The renderer's Content-Security-Policy when served over the network is `script-src 'self'` with no inline scripts or handlers. Keep `index.html` free of inline `<script>` bodies and `on*=` attributes or the browser version breaks (the browser tests catch it).
+- `deb.afterInstall` / `deb.afterRemove` in `package.json` point at `build/linux-postinstall.sh` and `build/linux-postremove.sh`, and electron-builder uses them **instead of** its default after-install/after-remove templates (it does not append). Those scripts therefore carry the default steps too: the `/usr/bin/dwm-control` launcher link (via `update-alternatives`), `chrome-sandbox` permissions, desktop/mime database refresh, the DWM udev rules, and the headless launcher `/usr/bin/dwm-control-server` with its `dwm-control-server@.service` systemd template. electron-builder substitutes `${executable}` and `${sanitizedProductName}` in them and errors on any other `${name}`, so shell variables in those scripts must be written without braces. `ci.yml` builds the deb and checks the generated `postinst`/`postrm`.
 - User settings live in renderer `localStorage` (`dwm-control-config` with `updateChannel` and other UI state, `dwm-siteview-*` for Site View), while Site View workspaces, recent files, and stream logs are written by the main process under the app's userData directory.
 - `PROJECT_CHECKLIST.md` tracks feature status and open hardware-validation items; `AUTO_UPDATE_GUIDE.md` and `build/CODE_SIGNING_GUIDE.md` cover updater and signing setup.

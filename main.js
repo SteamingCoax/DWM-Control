@@ -3,25 +3,13 @@ const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const { execFile } = require('child_process');
 const fs = require('fs');
-const https = require('https');
-const {
-  SerialManager,
-  listPorts,
-  listDfuDevices,
-  checkWinUsbDriver,
-  FirmwareUpdater,
-} = require('dwm-core');
-const ss = require('simple-statistics');
+const dwmCore = require('dwm-core');
 const os = require('os');
-const {
-  calculateZeroOffsetPolynomial,
-  transpose,
-  multiply,
-  multiplyVector,
-  gaussianElimination,
-} = require('./lib/regression');
 const { resolveDfuUtilPath } = require('./lib/dfu-path');
 const { normalizeUpdateChannel, resolveAllowPrerelease } = require('./lib/update-channel');
+const { AppCore } = require('./lib/core/app-core');
+const { RemoteAccessService } = require('./lib/remote-access');
+const { createRemoteApp, DEFAULT_PORT: NETWORK_DEFAULT_PORT } = require('./lib/web/remote-app');
 
 // Disable GPU acceleration IMMEDIATELY when requested.
 // This must be done before app.whenReady().
@@ -272,38 +260,59 @@ function createWindow() {
   });
 }
 
-// ─── Recent site-view files ────────────────────────────────────────────────
+// ─── Shared core ────────────────────────────────────────────────────────────
+// Meter ports, firmware updates, Site View storage and the De-Embed maths live in
+// lib/core so the desktop window and browsers on the network (lib/web) run the same
+// code. This window is one client of that core, named LOCAL_CLIENT.
 
-let RECENT_SV_PATH = null;
-let recentSiteViews = [];
+const LOCAL_CLIENT = 'local';
+let core = null;
+let network = null;
 
-function getRecentSVPath() {
-  if (!RECENT_SV_PATH) RECENT_SV_PATH = path.join(app.getPath('userData'), 'recent-site-views.json');
-  return RECENT_SV_PATH;
-}
-
-function loadRecentSiteViews() {
-  try {
-    const raw = fs.readFileSync(getRecentSVPath(), 'utf8');
-    recentSiteViews = JSON.parse(raw);
-    if (!Array.isArray(recentSiteViews)) recentSiteViews = [];
-  } catch (_) {
-    recentSiteViews = [];
+function sendToWindow(channel, payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(channel, payload);
   }
 }
 
-function saveRecentSiteViews() {
-  try {
-    fs.writeFileSync(getRecentSVPath(), JSON.stringify(recentSiteViews), 'utf8');
-  } catch (_) {}
+function getCore() {
+  if (!core) {
+    core = new AppCore({
+      dwmCore,
+      userDataDir: app.getPath('userData'),
+      documentsDir: app.getPath('documents'),
+      homeDir: os.homedir(),
+      appDir: __dirname,
+      appVersion: app.getVersion(),
+      getDfuUtilPath,
+      onRecentChanged: () => buildAppMenu(), // refresh menu
+      log: (message) => console.log(message),
+    });
+    core.attachClient(LOCAL_CLIENT, { isLocal: true, send: sendToWindow });
+  }
+  return core;
 }
 
-function addRecentSiteView(filePath) {
-  recentSiteViews = recentSiteViews.filter(p => p !== filePath);
-  recentSiteViews.unshift(filePath);
-  if (recentSiteViews.length > 10) recentSiteViews = recentSiteViews.slice(0, 10);
-  saveRecentSiteViews();
-  buildAppMenu(); // refresh menu
+// The desktop window is trusted: no remote permission checks apply to it.
+const localContext = {
+  clientId: LOCAL_CLIENT,
+  remote: false,
+  getPermissions: () => null,
+  send: sendToWindow,
+};
+
+// Channels the window shares with network clients; lib/core/app-core.js implements them.
+const SHARED_CHANNELS = [
+  'check-winusb-driver', 'get-dfu-devices', 'upload-firmware', 'get-file-stats',
+  'download-latest-firmware', 'get-latest-firmware-version',
+  'get-serial-ports', 'open-serial-port', 'close-serial-port', 'write-serial',
+  'sample-voltage', 'polynomial-regression',
+  'sv-ws-list', 'sv-ws-save', 'sv-ws-load', 'sv-ws-delete', 'sv-ws-rename', 'sv-ws-duplicate',
+  'sv-log-get-dir', 'sv-log-open', 'sv-log-row', 'sv-log-close',
+  'get-app-version',
+];
+for (const channel of SHARED_CHANNELS) {
+  ipcMain.handle(channel, (_event, ...args) => getCore().invoke(channel, localContext, ...args));
 }
 
 // This method will be called when Electron has finished initialization
@@ -591,8 +600,9 @@ app.on('accessibility-support-changed', (_event, enabled) => {
 });
 
 app.whenReady().then(() => {
-  loadRecentSiteViews();
+  getCore().siteView.getRecent();
   buildAppMenu();
+  startNetworkAccess();
   try {
     createWindow();
   } catch (error) {
@@ -640,8 +650,6 @@ const DFU_VID = '0483';
 const DFU_PID = 'DF11';
 const DFU_HARDWARE_ID = `USB\\VID_${DFU_VID}&PID_${DFU_PID}`;
 
-ipcMain.handle('check-winusb-driver', async () => checkWinUsbDriver());
-
 ipcMain.handle('install-winusb-driver', async () => {
   if (process.platform !== 'win32') return { success: false, error: 'Not Windows' };
 
@@ -657,137 +665,6 @@ ipcMain.handle('install-winusb-driver', async () => {
     return { success: true, launched: true };
   } catch (e) {
     return { success: false, error: e.message };
-  }
-});
-
-// IPC Handlers for DFU functionality
-//
-// dwm-core locates and drives dfu-util; everything below is presentation
-// policy — deciding which platform-specific guidance the renderer should show.
-ipcMain.handle('get-dfu-devices', async () => {
-  const result = await listDfuDevices({ command: getDfuUtilPath() });
-
-  if (!result.success) {
-    const isWindows = process.platform === 'win32';
-    return {
-      success: false,
-      error: isWindows
-        ? `Failed to run dfu-util: ${result.error}. Try running as Administrator.`
-        : `Failed to run dfu-util: ${result.error}`,
-      output: '',
-      needsSetup: true,
-      windowsHelp: isWindows,
-    };
-  }
-
-  if (result.devices.length === 0) {
-    if (process.platform === 'win32') {
-      return {
-        success: false,
-        error: 'No DFU devices found',
-        output: result.output,
-        windowsHelp: true,
-      };
-    }
-
-    if (
-      process.platform === 'linux' &&
-      /LIBUSB_ERROR_ACCESS|permission denied|cannot open/i.test(result.output)
-    ) {
-      return {
-        success: false,
-        error:
-          'USB permission denied. Run: sudo usermod -aG plugdev $USER then log out and back in, or run the app with sudo.',
-        output: result.output,
-      };
-    }
-  }
-
-  return { success: true, devices: result.devices, output: result.output };
-});
-
-ipcMain.handle('upload-firmware', async (event, { hexFilePath, deviceInfo }) => {
-  // Validate: path must be inside home dir and end with .hex
-  const resolvedHex = path.resolve(hexFilePath || '');
-  const homeDir = os.homedir();
-  if (
-    !resolvedHex.toLowerCase().endsWith('.hex') ||
-    (!resolvedHex.startsWith(homeDir + path.sep) && !resolvedHex.startsWith(__dirname + path.sep))
-  ) {
-    return { success: false, error: 'Invalid firmware file path.', output: '' };
-  }
-
-  const updater = new FirmwareUpdater({ command: getDfuUtilPath() });
-
-  try {
-    const result = await updater.upload(resolvedHex, {
-      // Target the chosen DFU device (dfu-util -S); dwm-core ignores empty/unknown serials.
-      serial: deviceInfo && typeof deviceInfo.serial === 'string' ? deviceInfo.serial : undefined,
-      log: (line) => {
-        if (!event.sender.isDestroyed()) {
-          event.sender.send('upload-progress', line);
-        }
-      },
-    });
-    return { success: result.success, error: result.error, output: result.output };
-  } catch (error) {
-    return { success: false, error: error.message, output: '' };
-  }
-});
-
-// Serial transport is owned by dwm-core; this process only bridges it to the
-// renderer over IPC.
-const serialManager = new SerialManager();
-
-serialManager.on('data', ({ portPath, data }) => {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('serial-data', { portPath, data });
-  }
-});
-
-serialManager.on('error', ({ portPath, error }) => {
-  console.error('Serial port error on', portPath, ':', error.message);
-});
-
-// IPC Handlers for Serial Port functionality
-ipcMain.handle('get-serial-ports', async () => {
-  try {
-    return { success: true, ports: await listPorts() };
-  } catch (error) {
-    return { success: false, error: error.message };
-  }
-});
-
-// Open serial port — supports multiple simultaneous ports
-ipcMain.handle('open-serial-port', async (event, { portPath, baudRate }) => {
-  try {
-    await serialManager.open(portPath, baudRate || 115200);
-    return { success: true };
-  } catch (error) {
-    console.error('Error opening serial port:', error);
-    return { success: false, error: error.message };
-  }
-});
-
-// Close a specific serial port (or all ports if portPath is omitted)
-ipcMain.handle('close-serial-port', async (event, { portPath } = {}) => {
-  try {
-    await serialManager.close(portPath);
-    return { success: true };
-  } catch (error) {
-    console.error('Error closing serial port:', error);
-    return { success: false, error: error.message };
-  }
-});
-
-// Write data to a specific serial port
-ipcMain.handle('write-serial', async (event, { portPath, data }) => {
-  try {
-    await serialManager.write(portPath, data);
-    return { success: true };
-  } catch (error) {
-    console.error('Error writing to serial port:', error);
-    return { success: false, error: error.message };
   }
 });
 
@@ -820,7 +697,7 @@ ipcMain.handle('sv-save-file', async (_event, { defaultName, content, filterName
   if (result.canceled || !result.filePath) return { success: false };
   try {
     fs.writeFileSync(result.filePath, content, 'utf8');
-    addRecentSiteView(result.filePath);
+    getCore().siteView.addRecent(result.filePath);
     return { success: true, filePath: result.filePath };
   } catch (e) {
     return { success: false, error: e.message };
@@ -837,7 +714,7 @@ ipcMain.handle('sv-load-file', async (_event, { filterName, ext }) => {
   try {
     const filePath = result.filePaths[0];
     const content = fs.readFileSync(filePath, 'utf8');
-    addRecentSiteView(filePath);
+    getCore().siteView.addRecent(filePath);
     return { success: true, content, filePath };
   } catch (e) {
     return { success: false, error: e.message };
@@ -847,119 +724,16 @@ ipcMain.handle('sv-load-file', async (_event, { filterName, ext }) => {
 ipcMain.handle('sv-load-recent-file', async (_event, filePath) => {
   try {
     const content = fs.readFileSync(filePath, 'utf8');
-    addRecentSiteView(filePath);
+    getCore().siteView.addRecent(filePath);
     return { success: true, content, filePath };
   } catch (e) {
     return { success: false, error: e.message };
   }
 });
 
-// ─── Workspace Browser ────────────────────────────────────────────────────
-
-let WS_PREFS = null;
-
-function getWsPrefsPath() {
-  return path.join(app.getPath('userData'), 'ws-prefs.json');
-}
-
-function loadWsPrefs() {
-  try { WS_PREFS = JSON.parse(fs.readFileSync(getWsPrefsPath(), 'utf8')); }
-  catch (_) { WS_PREFS = {}; }
-}
-
-function saveWsPrefs() {
-  try { fs.writeFileSync(getWsPrefsPath(), JSON.stringify(WS_PREFS, null, 2), 'utf8'); }
-  catch (_) {}
-}
-
-function getWorkspacesDir() {
-  if (!WS_PREFS) loadWsPrefs();
-  const dir = WS_PREFS.workspacesDir || path.join(app.getPath('documents'), 'DWM-Control', 'Workspaces');
-  if (!fs.existsSync(dir)) {
-    try { fs.mkdirSync(dir, { recursive: true }); } catch (_) {}
-  }
-  return dir;
-}
-
-ipcMain.handle('sv-ws-list', async () => {
-  const dir = getWorkspacesDir();
-  const files = fs.readdirSync(dir).filter(f => f.endsWith('.svws'));
-  const workspaces = [];
-  for (const f of files) {
-    try {
-      const raw = fs.readFileSync(path.join(dir, f), 'utf8');
-      const data = JSON.parse(raw);
-      workspaces.push({
-        id:             f.slice(0, -5),
-        name:           data.name || 'Untitled',
-        createdAt:      data.createdAt   || null,
-        modifiedAt:     data.modifiedAt  || null,
-        componentCount: data.componentCount || 0,
-        thumbnail:      data.thumbnail   || null,
-      });
-    } catch (_) {}
-  }
-  workspaces.sort((a, b) => (b.modifiedAt || '').localeCompare(a.modifiedAt || ''));
-  return { workspaces, workspacesDir: dir };
-});
-
-ipcMain.handle('sv-ws-save', async (_event, { id, name, schematic, thumbnail, componentCount }) => {
-  const dir = getWorkspacesDir();
-  const wsId = id || ('ws-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6));
-  const filePath = path.join(dir, wsId + '.svws');
-  let createdAt = new Date().toISOString();
-  if (fs.existsSync(filePath)) {
-    try { createdAt = JSON.parse(fs.readFileSync(filePath, 'utf8')).createdAt || createdAt; } catch (_) {}
-  }
-  const data = {
-    version: 1, name, createdAt,
-    modifiedAt: new Date().toISOString(),
-    componentCount, thumbnail, schematic,
-  };
-  fs.writeFileSync(filePath, JSON.stringify(data), 'utf8');
-  return { success: true, id: wsId };
-});
-
-ipcMain.handle('sv-ws-load', async (_event, { id }) => {
-  const filePath = path.join(getWorkspacesDir(), id + '.svws');
-  try {
-    const data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    return { success: true, id, name: data.name, schematic: data.schematic };
-  } catch (e) {
-    return { success: false, error: e.message };
-  }
-});
-
-ipcMain.handle('sv-ws-delete', async (_event, { id }) => {
-  const filePath = path.join(getWorkspacesDir(), id + '.svws');
-  try { fs.unlinkSync(filePath); return { success: true }; }
-  catch (e) { return { success: false, error: e.message }; }
-});
-
-ipcMain.handle('sv-ws-rename', async (_event, { id, name }) => {
-  const filePath = path.join(getWorkspacesDir(), id + '.svws');
-  try {
-    const data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    data.name = name;
-    data.modifiedAt = new Date().toISOString();
-    fs.writeFileSync(filePath, JSON.stringify(data), 'utf8');
-    return { success: true };
-  } catch (e) { return { success: false, error: e.message }; }
-});
-
-ipcMain.handle('sv-ws-duplicate', async (_event, { id }) => {
-  const dir = getWorkspacesDir();
-  const srcPath = path.join(dir, id + '.svws');
-  try {
-    const data = JSON.parse(fs.readFileSync(srcPath, 'utf8'));
-    const newId = 'ws-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
-    data.name = (data.name || 'Untitled') + ' (Copy)';
-    data.createdAt = new Date().toISOString();
-    data.modifiedAt = new Date().toISOString();
-    fs.writeFileSync(path.join(dir, newId + '.svws'), JSON.stringify(data), 'utf8');
-    return { success: true, id: newId };
-  } catch (e) { return { success: false, error: e.message }; }
-});
+// ─── Workspace Browser and data logger ────────────────────────────────────
+// Storage is in lib/core/site-view-store.js (shared channels above). The handlers
+// here are the ones that open a native dialog on this computer.
 
 // Change workspace folder
 ipcMain.handle('sv-ws-set-folder', async () => {
@@ -968,21 +742,14 @@ ipcMain.handle('sv-ws-set-folder', async () => {
     properties: ['openDirectory', 'createDirectory'],
   });
   if (result.canceled || !result.filePaths.length) return { canceled: true };
-  const newDir = result.filePaths[0];
-  if (!WS_PREFS) loadWsPrefs();
-  WS_PREFS.workspacesDir = newDir;
-  saveWsPrefs();
-  if (!fs.existsSync(newDir)) {
-    try { fs.mkdirSync(newDir, { recursive: true }); } catch (_) {}
-  }
+  const newDir = getCore().siteView.setWorkspacesDir(result.filePaths[0]);
   return { success: true, workspacesDir: newDir };
 });
 
 // Export a specific workspace to an arbitrary file path
 ipcMain.handle('sv-ws-export-file', async (_event, { id, name }) => {
-  const srcPath = path.join(getWorkspacesDir(), id + '.svws');
   try {
-    const data = JSON.parse(fs.readFileSync(srcPath, 'utf8'));
+    const data = getCore().siteView.readWorkspaceDocument({ id });
     const result = await dialog.showSaveDialog(mainWindow, {
       title: 'Export Workspace',
       defaultPath: path.join(os.homedir(), (name || 'workspace') + '.svws'),
@@ -1005,40 +772,10 @@ ipcMain.handle('sv-ws-import-file', async () => {
   });
   if (result.canceled || !result.filePaths.length) return { canceled: true };
   try {
-    const raw  = fs.readFileSync(result.filePaths[0], 'utf8');
-    const data = JSON.parse(raw);
-    if (!data || data.version !== 1) return { success: false, error: 'Invalid workspace file' };
-    const dir   = getWorkspacesDir();
-    const newId = 'ws-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
-    data.createdAt  = data.createdAt  || new Date().toISOString();
-    data.modifiedAt = new Date().toISOString();
-    fs.writeFileSync(path.join(dir, newId + '.svws'), JSON.stringify(data), 'utf8');
-    return { success: true, id: newId, name: data.name || 'Imported' };
+    return getCore().siteView.importWorkspaceText(fs.readFileSync(result.filePaths[0], 'utf8'));
   } catch (e) {
     return { success: false, error: e.message };
   }
-});
-
-// ─── Streaming Data Logger ────────────────────────────────────────────────
-// Writes each row immediately to disk — crash-safe, zero memory accumulation.
-
-let activeLogStream  = null;  // fs.WriteStream
-let activeLogPath    = null;  // full path to the current log file
-
-function getLogsDir() {
-  if (!WS_PREFS) loadWsPrefs();
-  const dir = WS_PREFS.logsDir || path.join(
-    WS_PREFS.workspacesDir || path.join(app.getPath('documents'), 'DWM-Control', 'Workspaces'),
-    'Logs'
-  );
-  if (!fs.existsSync(dir)) {
-    try { fs.mkdirSync(dir, { recursive: true }); } catch (_) {}
-  }
-  return dir;
-}
-
-ipcMain.handle('sv-log-get-dir', async () => {
-  return { logsDir: getLogsDir() };
 });
 
 ipcMain.handle('sv-log-set-dir', async () => {
@@ -1047,401 +784,36 @@ ipcMain.handle('sv-log-set-dir', async () => {
     properties: ['openDirectory', 'createDirectory'],
   });
   if (result.canceled || !result.filePaths.length) return { canceled: true };
-  const newDir = result.filePaths[0];
-  if (!WS_PREFS) loadWsPrefs();
-  WS_PREFS.logsDir = newDir;
-  saveWsPrefs();
-  if (!fs.existsSync(newDir)) {
-    try { fs.mkdirSync(newDir, { recursive: true }); } catch (_) {}
-  }
+  const newDir = getCore().siteView.setLogsDir(result.filePaths[0]);
   return { success: true, logsDir: newDir };
 });
 
-// Open log file and write multi-section CSV header
-ipcMain.handle('sv-log-open', async (_event, { header, filename }) => {
-  // Close any existing stream first
-  if (activeLogStream) {
-    try { activeLogStream.end(); } catch (_) {}
-    activeLogStream = null;
-    activeLogPath   = null;
-  }
-  const dir = getLogsDir();
-  const ts  = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  const fname = (filename || `log-${ts}`) + '.csv';
-  const filePath = path.join(dir, fname);
-  try {
-    activeLogStream = fs.createWriteStream(filePath, { flags: 'a', encoding: 'utf8' });
-    activeLogStream.on('error', (err) => {
-      console.error('Log stream error:', err);
-      activeLogStream = null;
-      activeLogPath   = null;
-    });
-    // UTF-8 BOM for Excel compatibility, then the header block (already CRLF-terminated by renderer)
-    activeLogStream.write('\uFEFF' + header + '\r\n');
-    activeLogPath = filePath;
-    return { success: true, filePath };
-  } catch (e) {
-    return { success: false, error: e.message };
-  }
-});
-
-// Append one CSV row — called every logging tick
-ipcMain.handle('sv-log-row', async (_event, { row }) => {
-  if (!activeLogStream || activeLogStream.destroyed) return { success: false, error: 'No open log stream' };
-  try {
-    activeLogStream.write(row + '\r\n');
-    return { success: true };
-  } catch (e) {
-    return { success: false, error: e.message };
-  }
-});
-
-// Close the log stream
-ipcMain.handle('sv-log-close', async () => {
-  if (!activeLogStream) return { success: false, error: 'No open log stream' };
-  const filePath = activeLogPath;
-  return new Promise((resolve) => {
-    activeLogStream.end(() => {
-      activeLogStream = null;
-      activeLogPath   = null;
-      resolve({ success: true, filePath });
-    });
-  });
-});
-
-// Also close the stream on app quit so nothing is lost
+// Close open logs and stop serving the network on app quit so nothing is lost
 app.on('before-quit', () => {
-  if (activeLogStream && !activeLogStream.destroyed) {
-    try { activeLogStream.end(); } catch (_) {}
-    activeLogStream = null;
-  }
+  if (core) core.siteView.closeAllLogs();
+  if (network) network.dispose().catch(() => {});
+  if (core) core.firmware.cleanup();
 });
 
-// Get file statistics — path is restricted to the user's home directory
-ipcMain.handle('get-file-stats', async (event, filePath) => {
-  try {
-    const normalizedPath = (typeof filePath === 'string') ? filePath : filePath?.filePath;
-    if (typeof normalizedPath !== 'string' || !normalizedPath.trim()) {
-      throw new Error('Invalid file path argument');
-    }
+// ─── Network access (Settings > Network) ──────────────────────────────────
+// Off until the owner turns it on. The remote-access module (lib/remote-access) serves
+// this same interface to browsers on the local network; lib/web/remote-app.js tells it
+// about DWM Control. These handlers are only reachable from this window.
 
-    const resolvedPath = path.resolve(normalizedPath);
-    const homeDir = os.homedir();
-    if (!resolvedPath.startsWith(homeDir + path.sep) && resolvedPath !== homeDir) {
-      throw new Error('Access denied: path is outside the allowed directory');
-    }
-    const stats = fs.statSync(resolvedPath);
-    return { 
-      size: stats.size,
-      mtime: stats.mtime,
-      ctime: stats.ctime
-    };
-  } catch (error) {
-    throw new Error(`Failed to get file stats: ${error.message}`);
-  }
-});
-
-// Download latest firmware from GitHub
-ipcMain.handle('download-latest-firmware', async () => {
-  try {
-    console.log('Starting GitHub firmware download...');
-    
-    // First test network connectivity
-    console.log('Testing network connectivity...');
-    
-    // Fetch latest release info from GitHub API
-    const releaseInfo = await fetchLatestRelease();
-    console.log('Release info received:', releaseInfo ? releaseInfo.tag_name : 'null');
-    
-    if (!releaseInfo) {
-      throw new Error('No releases found');
-    }
-    
-    // Find .hex file in release assets
-    const hexAsset = releaseInfo.assets.find(asset => 
-      asset.name.toLowerCase().endsWith('.hex')
-    );
-    
-    console.log('Found assets:', releaseInfo.assets.map(a => a.name));
-    console.log('Selected hex asset:', hexAsset ? hexAsset.name : 'none');
-    
-    if (!hexAsset) {
-      throw new Error('No .hex file found in latest release');
-    }
-    
-    // Create downloads directory in a more accessible location
-    const os = require('os');
-    const downloadsDir = path.join(os.homedir(), 'Downloads', 'DWM-Control-Firmware');
-    console.log('Downloads directory:', downloadsDir);
-    
-    if (!fs.existsSync(downloadsDir)) {
-      fs.mkdirSync(downloadsDir, { recursive: true });
-      console.log('Created downloads directory');
-    }
-    
-    // Download the firmware file
-    const fileName = hexAsset.name;
-    const filePath = path.join(downloadsDir, fileName);
-    
-    console.log('Downloading to:', filePath);
-    await downloadFile(hexAsset.browser_download_url, filePath);
-    console.log('Download completed successfully');
-    
-    return {
-      success: true,
-      filePath: filePath,
-      fileName: fileName,
-      version: releaseInfo.tag_name,
-      size: hexAsset.size,
-      releaseDate: releaseInfo.published_at
-    };
-    
-  } catch (error) {
-    console.error('GitHub download error:', error);
-    console.error('Error stack:', error.stack);
-    throw new Error(`Failed to download firmware: ${error.message}`);
-  }
-});
-
-// De-embed voltage sampling
-ipcMain.handle('sample-voltage', async () => {
-  try {
-    // In a real implementation, this would communicate with the actual power meter
-    // For now, we'll simulate a realistic voltage reading
-    
-    // Simulate some delay for actual hardware communication
-    await new Promise(resolve => setTimeout(resolve, 100 + Math.random() * 200));
-    
-    // Generate a realistic voltage reading (0.1 to 2000 mV range)
-    // In practice, this would be replaced with actual meter communication
-    const voltage = Math.random() * 1900 + 100; // 100-2000 mV range
-    
-    return {
-      success: true,
-      voltage: voltage,
-      timestamp: new Date().toISOString()
-    };
-    
-  } catch (error) {
-    console.error('Voltage sampling error:', error);
-    return {
-      success: false,
-      error: error.message
-    };
-  }
-});
-
-// Get latest firmware version tag from GitHub (without downloading)
-ipcMain.handle('get-latest-firmware-version', async () => {
-  try {
-    const releaseInfo = await fetchLatestRelease();
-    if (!releaseInfo) {
-      throw new Error('No releases found');
-    }
-    return {
-      success: true,
-      tag_name: releaseInfo.tag_name,
-      name: releaseInfo.name,
-      published_at: releaseInfo.published_at,
-    };
-  } catch (error) {
-    console.error('Firmware version check error:', error);
-    throw new Error(`Failed to fetch firmware version: ${error.message}`);
-  }
-});
-
-// De-embed polynomial regression
-
-// De-embed polynomial regression
-ipcMain.handle('polynomial-regression', async (event, { xData, yData, degree = 3 }) => {
-  try {
-    console.log('Polynomial regression called with data:', { xData, yData, degree });
-    
-    // Validate input data
-    if (!Array.isArray(xData) || !Array.isArray(yData)) {
-      throw new Error('Input data must be arrays');
-    }
-    
-    if (xData.length !== yData.length) {
-      throw new Error('X and Y data arrays must have the same length');
-    }
-    
-    if (xData.length < degree + 1) {
-      throw new Error(`Need at least ${degree + 1} data points for degree ${degree} polynomial`);
-    }
-
-    // For polynomial regression, use the existing helper functions
-    const coefficients = calculateZeroOffsetPolynomial(xData, yData, degree);
-    
-    // Calculate R-squared
-    const meanY = yData.reduce((sum, y) => sum + y, 0) / yData.length;
-    const predictedY = xData.map(x => {
-      let result = 0;
-      for (let j = 0; j < coefficients.length; j++) {
-        result += coefficients[j] * Math.pow(x, j + 1);
-      }
-      return result;
-    });
-    
-    const ssRes = yData.reduce((sum, y, i) => sum + Math.pow(y - predictedY[i], 2), 0);
-    const ssTot = yData.reduce((sum, y) => sum + Math.pow(y - meanY, 2), 0);
-    const rSquared = 1 - (ssRes / ssTot);
-    
-    // Create equation string
-    let equation = 'y = ';
-    for (let i = coefficients.length - 1; i >= 0; i--) {
-      const coeff = coefficients[i];
-      const power = i + 1;
-      
-      if (i === coefficients.length - 1) {
-        equation += `${coeff.toFixed(6)}`;
-      } else {
-        equation += coeff >= 0 ? ` + ${coeff.toFixed(6)}` : ` - ${Math.abs(coeff).toFixed(6)}`;
-      }
-      
-      if (power > 1) {
-        equation += `x^${power}`;
-      } else {
-        equation += 'x';
-      }
-    }
-    
-    console.log('Polynomial regression result:', { coefficients, rSquared, equation });
-    
-    return {
-      success: true,
-      coefficients: coefficients,
-      rSquared: rSquared,
-      equation: equation,
-      dataPoints: xData.length
-    };
-    
-  } catch (error) {
-    console.error('Polynomial regression error:', error);
-    return {
-      success: false,
-      error: error.message
-    };
-  }
-});
-
-
-// Helper function to fetch latest release from GitHub
-function fetchLatestRelease() {
-  return new Promise((resolve, reject) => {
-    console.log('Fetching latest release from GitHub API...');
-    
-    const options = {
-      hostname: 'api.github.com',
-      path: '/repos/SteamingCoax/DWM-V2_Firmware/releases/latest',
-      method: 'GET',
-      headers: {
-        'User-Agent': 'DWM-Control-App',
-        'Accept': 'application/vnd.github.v3+json'
-      }
-    };
-    
-    console.log('Request options:', options);
-    
-    const req = https.request(options, (res) => {
-      let data = '';
-      
-      console.log('Response status:', res.statusCode);
-      console.log('Response headers:', res.headers);
-      
-      res.on('data', (chunk) => {
-        data += chunk;
-      });
-      
-      res.on('end', () => {
-        try {
-          if (res.statusCode === 200) {
-            const releaseInfo = JSON.parse(data);
-            console.log('Successfully parsed release info');
-            resolve(releaseInfo);
-          } else {
-            console.log('GitHub API error response:', data);
-            reject(new Error(`GitHub API returned status ${res.statusCode}`));
-          }
-        } catch (error) {
-          console.error('JSON parse error:', error);
-          reject(new Error(`Failed to parse GitHub API response: ${error.message}`));
-        }
-      });
-    });
-    
-    req.on('error', (error) => {
-      console.error('Request error:', error);
-      reject(new Error(`GitHub API request failed: ${error.message}`));
-    });
-    
-    req.setTimeout(30000, () => {
-      console.log('Request timed out');
-      req.abort();
-      reject(new Error('GitHub API request timed out'));
-    });
-    
-    req.end();
+function startNetworkAccess() {
+  network = new RemoteAccessService({
+    app: createRemoteApp(getCore(), { staticRoot: __dirname, version: app.getVersion() }),
+    dataDir: app.getPath('userData'),
+    defaultPort: NETWORK_DEFAULT_PORT,
+    log: (message) => console.log(message),
   });
+  network.init().catch((error) => console.error('Network access failed to start:', error));
 }
 
-// Helper function to download a file
-function downloadFile(url, filePath) {
-  return new Promise((resolve, reject) => {
-    console.log('Starting download from:', url);
-    console.log('Saving to:', filePath);
-    
-    const file = fs.createWriteStream(filePath);
-    
-    const request = https.get(url, (response) => {
-      console.log('Download response status:', response.statusCode);
-      console.log('Download response headers:', response.headers);
-      
-      if (response.statusCode === 200) {
-        response.pipe(file);
-        
-        file.on('finish', () => {
-          file.close();
-          console.log('File download completed successfully');
-          resolve();
-        });
-        
-        file.on('error', (error) => {
-          console.error('File write error:', error);
-          fs.unlink(filePath, () => {}); // Clean up failed download
-          reject(error);
-        });
-      } else if (response.statusCode === 302 || response.statusCode === 301) {
-        file.close();
-        fs.unlink(filePath, () => {}); // Clean up
-        console.log('Following redirect to:', response.headers.location);
-        // Handle redirect
-        downloadFile(response.headers.location, filePath)
-          .then(resolve)
-          .catch(reject);
-      } else {
-        file.close();
-        fs.unlink(filePath, () => {}); // Clean up
-        reject(new Error(`Download failed with status ${response.statusCode}`));
-      }
-    });
-    
-    request.on('error', (error) => {
-      console.error('Download request error:', error);
-      file.close();
-      fs.unlink(filePath, () => {}); // Clean up
-      reject(error);
-    });
-    
-    request.setTimeout(60000, () => {
-      console.log('Download request timed out');
-      request.abort();
-      file.close();
-      fs.unlink(filePath, () => {}); // Clean up
-      reject(new Error('Download timed out'));
-    });
-  });
-}
+ipcMain.handle('network-get-state', async () => (network ? network.getState() : null));
+ipcMain.handle('network-update', async (_event, patch) => (network ? network.update(patch || {}) : null));
+ipcMain.handle('network-set-password', async (_event, password) => (network ? network.setPassword(password) : null));
+ipcMain.handle('network-sign-out-all', async () => (network ? network.signOutAll() : null));
 
 // Helper functions
 function getDfuUtilPath() {
@@ -1626,6 +998,3 @@ ipcMain.handle('install-update', async () => {
 
 ipcMain.handle('get-accessibility-support', () => app.isAccessibilitySupportEnabled());
 
-ipcMain.handle('get-app-version', async () => {
-  return app.getVersion();
-});

@@ -10,7 +10,9 @@ the release PR or the GitHub release notes. Nothing ships with an unchecked box.
 - [ ] Syntax check of every main and renderer file passes.
 - [ ] Linux packaging dry run passes: `app.asar` contains the entry files and the
       dwm-core browser bundle, the serialport prebuild and `Programs/dfu-util` are
-      asar-unpacked.
+      asar-unpacked, network-access files are packaged, the packaged app starts headless.
+- [ ] Browser tests pass in Chromium (`npm run test:e2e`); Firefox and WebKit jobs reviewed.
+- [ ] Desktop app tests pass (`DWM_E2E_DESKTOP=1 xvfb-run -a node --test e2e/desktop.e2e.js`).
 
 ## Tier 2: dev mode against real hardware (`npm run dev`)
 
@@ -40,6 +42,22 @@ Two meters attached, ideally one on protocol 1 firmware and one on protocol 2.
       (connection status, snapshot updates, upload log) announce changes without repeating.
 - [ ] **Linux + Orca**: Spoken readouts work with `speech-dispatcher` installed, without it
       only the screen reader works, tuning tone plays and follows the needle.
+
+### Network access (needs a second device on the same network)
+
+- [ ] Settings › Network: set a password, switch on; the addresses and fingerprint appear.
+- [ ] Phone and a second computer (Safari, Chrome, Firefox between them): certificate
+      warning shows the same fingerprint, sign-in works, gauges live on both at once
+      while the host window keeps polling without timeouts.
+- [ ] All switches off: range change from the browser is refused with a notice and the
+      meter does not change. Switch "Change meter settings" on: the same change goes
+      through without reloading the browser.
+- [ ] Firmware update from the browser with "Update firmware" on, real meter, to completion.
+- [ ] Unplug a meter: both the host and the browser show it gone; replug: both recover.
+- [ ] "Sign out all browsers" returns every device to the sign-in page. Switch off: the
+      address stops answering.
+- [ ] Raspberry Pi, no display: install the arm64 `.deb`, `dwm-control-server set-password`,
+      enable the service, reboot, the page is reachable and the meter is live.
 
 ## Tier 3: packaged build on this Mac (`npm run build:mac:unsigned`)
 

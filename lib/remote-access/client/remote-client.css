@@ -1,0 +1,61 @@
+/* Shared look of remote access in the browser: the "Remote" badge, notices and the
+   connection banner. Loaded only by the remote-access server, never by a desktop app.
+   An app dims its own controls with html.remote-no-<permission> in its own stylesheet. */
+
+.remote-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.6rem;
+  margin-right: 0.4rem;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  white-space: nowrap;
+  opacity: 0.85;
+}
+
+.remote-signout {
+  width: auto;
+  margin-right: 0.4rem;
+  white-space: nowrap;
+}
+
+.remote-notices {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 10000;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-width: min(26rem, calc(100vw - 2rem));
+  pointer-events: none;
+}
+
+.remote-notice {
+  padding: 0.6rem 0.85rem;
+  border-radius: 8px;
+  background: #1f2937;
+  color: #f9fafb;
+  border-left: 4px solid #60a5fa;
+  font-size: 0.875rem;
+  line-height: 1.35;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+.remote-notice--warn { border-left-color: #f59e0b; }
+
+.remote-connection-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 10001;
+  padding: 0.5rem 1rem;
+  background: #b45309;
+  color: #ffffff;
+  font-size: 0.9rem;
+  text-align: center;
+}
+
+.remote-connection-banner[hidden] { display: none; }

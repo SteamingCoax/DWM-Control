@@ -60,3 +60,49 @@ if command -v udevadm >/dev/null 2>&1; then
     udevadm control --reload-rules 2>/dev/null || true
     udevadm trigger --subsystem-match=usb --subsystem-match=tty 2>/dev/null || true
 fi
+
+# --- DWM Control: headless network server ------------------------------------
+# `dwm-control-server` runs the app's own runtime as plain Node (no window, no
+# display needed) so a computer without a screen can serve DWM Control to browsers
+# on the network. Nothing is started or enabled here; see the README.
+
+SERVER_BIN="/usr/bin/dwm-control-server"
+cat > "$SERVER_BIN" << 'EOF_SERVER'
+#!/bin/sh
+# DWM Control headless network server (installed by the dwm-control package).
+ELECTRON_RUN_AS_NODE=1 exec '/opt/${sanitizedProductName}/${executable}' '/opt/${sanitizedProductName}/resources/app.asar/lib/web/headless.js' "$@"
+EOF_SERVER
+chmod 755 "$SERVER_BIN"
+
+# One instance per user account: systemctl enable --now dwm-control-server@<user>
+UNIT_FILE="/lib/systemd/system/dwm-control-server@.service"
+if [ -d /lib/systemd/system ]; then
+    cat > "$UNIT_FILE" << 'EOF_UNIT'
+[Unit]
+Description=DWM Control network server (%i)
+Documentation=https://github.com/SteamingCoax/DWM-Control
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=%i
+# Meter serial ports (dialout) and firmware-update mode (plugdev); see 49-dwm.rules.
+SupplementaryGroups=dialout plugdev
+ExecStart=/usr/bin/dwm-control-server run
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+EOF_UNIT
+    chmod 644 "$UNIT_FILE"
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl daemon-reload 2>/dev/null || true
+        # After an upgrade, move running servers onto the new version.
+        systemctl try-restart 'dwm-control-server@*.service' 2>/dev/null || true
+    fi
+fi

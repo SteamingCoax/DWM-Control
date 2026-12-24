@@ -1,10 +1,11 @@
-// App-wide Settings dialog: General (theme, demo mode), Control (polling/board/cards), Accessibility, Updates.
+// App-wide Settings dialog: General (theme, demo mode), Control (polling/board/cards), Accessibility, Updates,
+// Network (browser access; panel in renderer/modules/network.js).
 // The dialog shell and tab strip live in index.html; the panel bodies are rendered here.
 (function() {
   'use strict';
   const P = DWMControl.prototype;
 
-  const SETTINGS_TABS = ['general', 'control', 'accessibility', 'updates'];
+  const SETTINGS_TABS = ['general', 'control', 'accessibility', 'updates', 'network'];
   const THEMES = [
     ['dark', 'Dark'], ['light', 'Light'], ['ocean', 'Ocean'], ['carbon', 'Carbon'], ['amber', 'Amber'],
   ];
@@ -72,6 +73,7 @@
       else panel.setAttribute('hidden', '');
     });
     this._settingsLastTab = tabKey;
+    if (tabKey === 'network' && typeof this._refreshSettingsNetwork === 'function') this._refreshSettingsNetwork();
     return target;
   };
 
@@ -136,6 +138,7 @@
       case 'control': return this._renderSettingsControl();
       case 'accessibility': return this._a11yRenderSettingsGroup();
       case 'updates': return this._renderSettingsUpdates();
+      case 'network': return typeof this._renderSettingsNetwork === 'function' ? this._renderSettingsNetwork() : '';
       default: return '';
     }
   };
@@ -221,6 +224,7 @@
       case 'control': return this._bindSettingsControl();
       case 'accessibility': return this._a11yBindSettingsEvents();
       case 'updates': return this._bindSettingsUpdates();
+      case 'network': return typeof this._bindSettingsNetwork === 'function' ? this._bindSettingsNetwork() : undefined;
       default: return undefined;
     }
   };

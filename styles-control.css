@@ -2270,6 +2270,55 @@
     color: var(--text-muted);
 }
 
+/* Settings > Network */
+.network-host[hidden],
+.network-remote[hidden],
+.network-addresses[hidden] {
+    display: none !important;
+}
+
+.network-status {
+    margin: 0 0 8px;
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+}
+
+.network-status--error {
+    color: var(--color-danger);
+}
+
+.network-addresses {
+    margin: 0 0 12px;
+    padding: 0;
+    list-style: none;
+}
+
+.network-addresses li {
+    margin: 2px 0;
+}
+
+.network-addresses code {
+    font-size: 0.85rem;
+    color: var(--text-primary);
+    user-select: all;
+}
+
+.network-fingerprint {
+    word-break: break-all;
+    user-select: text;
+}
+
+.network-inline {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+.network-inline .sv-props-input {
+    flex: 1;
+    min-width: 0;
+}
+
 /* Legacy expand-row (no longer rendered, kept for safety) */
 .meter-card-expand-row {
     padding: 4px 12px;

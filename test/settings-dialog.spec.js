@@ -9,7 +9,7 @@ const { loadRenderer, makeControlStub, makeElement, RENDERER_SCRIPTS, ROOT } = r
 const { extractTags, findById } = require('./helpers/html-tags');
 
 const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-const KEYS = ['general', 'control', 'accessibility', 'updates'];
+const KEYS = ['general', 'control', 'accessibility', 'updates', 'network'];
 
 let saved;
 before(() => { loadRenderer(); });
@@ -53,7 +53,7 @@ describe('index.html settings markup', () => {
     assert.ok(close.attrs['aria-label']);
   });
 
-  it('has a tablist of four tabs wired to four tabpanels, exactly one selected', () => {
+  it('has a tablist of five tabs wired to five tabpanels, exactly one selected', () => {
     const list = extractTags(html, 'div').find(t => String(t.attrs.class || '').split(/\s+/).includes('settings-tabs'));
     assert.ok(list);
     assert.equal(list.attrs.role, 'tablist');
@@ -83,6 +83,7 @@ describe('index.html settings markup', () => {
     assert.deepEqual(srcs, RENDERER_SCRIPTS);
     const i = RENDERER_SCRIPTS.indexOf('renderer/modules/settings.js');
     assert.equal(RENDERER_SCRIPTS[i - 1], 'renderer/modules/accessibility.js');
+    assert.equal(RENDERER_SCRIPTS[i + 1], 'renderer/modules/network.js', 'the Network panel loads right after the dialog that hosts it');
   });
 });
 
@@ -273,12 +274,12 @@ describe('settings tablist keyboard', () => {
     assert.ok(e.prevented);
     assert.equal(buttons[1].getAttribute('aria-selected'), 'true');
     ctl._onSettingsTabKeydown(keyEvent('ArrowLeft', buttons[0]));
-    assert.equal(buttons[3].getAttribute('aria-selected'), 'true', 'wraps to last');
-    ctl._onSettingsTabKeydown(keyEvent('Home', buttons[3]));
+    assert.equal(buttons[4].getAttribute('aria-selected'), 'true', 'wraps to last');
+    ctl._onSettingsTabKeydown(keyEvent('Home', buttons[4]));
     assert.equal(buttons[0].getAttribute('aria-selected'), 'true');
     ctl._onSettingsTabKeydown(keyEvent('End', buttons[0]));
-    assert.equal(buttons[3].getAttribute('aria-selected'), 'true');
-    assert.deepEqual(focusLog, ['control', 'updates', 'general', 'updates']);
+    assert.equal(buttons[4].getAttribute('aria-selected'), 'true');
+    assert.deepEqual(focusLog, ['control', 'network', 'general', 'network']);
   });
 
   it('ignores other keys and non-tab targets', () => {

@@ -1,0 +1,304 @@
+// Settings > Network: let browsers on the local network open DWM Control, and choose
+// what they may control. The settings themselves live in the main process
+// (lib/web/network-service.js); this panel only shows and edits them.
+//
+// The same panel is shown in a browser that is connected remotely. There it is
+// read-only: it says what the host allows and offers Sign out.
+(function() {
+  'use strict';
+  const P = DWMControl.prototype;
+
+  // Order and wording of the remote-control switches. Keys match
+  // lib/core/command-policy.js PERMISSION_KEYS.
+  const NETWORK_PERMISSIONS = [
+    ['meterSettings', 'Change meter settings',
+      'Range, element, ratings, averaging, backlight, meter name, and saving to the meter.'],
+    ['meterRestart', 'Restart meters', 'Reboot a meter from the browser.'],
+    ['firmware', 'Update firmware', 'Put a meter into update mode and flash firmware.'],
+    ['files', 'Save workspaces and logs',
+      'Save, rename or delete Site View workspaces and write data logs on this computer.'],
+    ['rawCommands', 'Send raw commands',
+      'Type any command to a meter from the debug console. A raw command can do anything the other switches cover.'],
+  ];
+
+  P._networkPermissionList = function() { return NETWORK_PERMISSIONS; };
+
+  P._renderSettingsNetwork = function() {
+    const perms = NETWORK_PERMISSIONS.map(([key, label, help]) => `
+                        <div class="sv-props-field">
+                            <label class="sv-props-label" for="network-perm-${key}"><input type="checkbox" id="network-perm-${key}" data-network-perm="${key}" aria-describedby="network-perm-${key}-help"> ${label}</label>
+                            <p class="settings-help" id="network-perm-${key}-help">${help}</p>
+                        </div>`).join('');
+
+    return `<div id="network-host" class="network-host">
+                    <div class="sv-props-section">
+                        <div class="sv-props-title">Network access</div>
+                        <div class="sv-props-field">
+                            <label class="sv-props-label" for="network-enabled"><input type="checkbox" id="network-enabled" aria-describedby="network-enabled-help"> Let other devices on this network open DWM Control in a browser</label>
+                            <p class="settings-help" id="network-enabled-help">Off by default. Needs a password.</p>
+                        </div>
+                        <p class="settings-help network-status" id="network-status" role="status" aria-live="polite"></p>
+                        <ul class="network-addresses" id="network-addresses" aria-label="Addresses to open in a browser"></ul>
+                        <div class="sv-props-field">
+                            <label class="sv-props-label" for="network-password">Password</label>
+                            <div class="network-inline">
+                                <input type="password" id="network-password" class="sv-props-input" autocomplete="new-password" maxlength="256" aria-describedby="network-password-help">
+                                <button type="button" class="btn btn-secondary btn-small" id="network-password-save">Set password</button>
+                            </div>
+                            <p class="settings-help" id="network-password-help">At least 8 characters. Changing it signs every browser out.</p>
+                        </div>
+                        <div class="sv-props-field">
+                            <label class="sv-props-label" for="network-encrypt"><input type="checkbox" id="network-encrypt" aria-describedby="network-encrypt-help network-fingerprint"> Encrypt connections (HTTPS)</label>
+                            <p class="settings-help" id="network-encrypt-help">On by default. This computer makes its own certificate, so a browser asks once whether to trust it. Check that the browser shows the fingerprint below before you continue.</p>
+                            <p class="settings-help network-fingerprint" id="network-fingerprint"></p>
+                        </div>
+                        <div class="sv-props-field">
+                            <label class="sv-props-label" for="network-port">Port</label>
+                            <input type="number" id="network-port" class="sv-props-input" min="1024" max="65535" step="1" aria-describedby="network-port-help">
+                            <p class="settings-help" id="network-port-help">The number after the colon in the address. 8380 unless something else uses it.</p>
+                        </div>
+                    </div>
+                    <div class="sv-props-section">
+                        <div class="sv-props-title">Remote control</div>
+                        <p class="settings-help" id="network-permissions-help">A browser can always watch the readings. Choose what else it may do. Changes apply at once.</p>
+                        <div class="sv-props-field">
+                            <label class="sv-props-label" for="network-allow-all"><input type="checkbox" id="network-allow-all" aria-describedby="network-permissions-help"> Allow everything</label>
+                        </div>${perms}
+                    </div>
+                    <div class="sv-props-section">
+                        <div class="sv-props-title">Connected browsers</div>
+                        <p class="settings-help" id="network-sessions">None.</p>
+                        <div class="sv-props-field sv-props-field--action">
+                            <button type="button" class="btn btn-secondary btn-small" id="network-sign-out-all">Sign out all browsers</button>
+                        </div>
+                    </div>
+                </div>
+                <div id="network-remote" class="network-remote" hidden>
+                    <div class="sv-props-section">
+                        <div class="sv-props-title">Remote connection</div>
+                        <p class="settings-help" id="network-remote-summary"></p>
+                        <p class="settings-help">Network settings are changed on the host computer.</p>
+                        <div class="sv-props-field sv-props-field--action">
+                            <button type="button" class="btn btn-secondary btn-small" id="network-remote-signout">Sign out</button>
+                        </div>
+                    </div>
+                </div>`;
+  };
+
+  // One line describing the server for the owner.
+  P._networkStatusText = function(state) {
+    const config = state?.config || {};
+    const status = state?.status || {};
+    if (state?.error) return state.error;
+    if (status.error) return status.error;
+    if (!config.hasPassword) return 'Set a password to turn on network access.';
+    if (!config.enabled) return 'Network access is off.';
+    if (!status.running) return 'Network access is starting…';
+    return 'Network access is on. Open one of these addresses in a browser on another device:';
+  };
+
+  // What the owner is told about encryption: the fingerprint to compare, or a plain warning.
+  P._networkEncryptionText = function(state) {
+    const config = state?.config || {};
+    const certificate = state?.status?.certificate;
+    if (config.encrypt === false) {
+      return 'Not encrypted. Anyone on this network can read the connection, including the password.';
+    }
+    if (!certificate || !certificate.fingerprint256) return 'The certificate is made the first time network access is turned on.';
+    const whose = certificate.generated === false ? 'Your certificate' : 'This computer\'s certificate';
+    return `${whose}, SHA-256 fingerprint: ${certificate.fingerprint256}`;
+  };
+
+  P._networkSessionsText = function(status) {
+    const sessions = Number(status?.sessions) || 0;
+    const open = Number(status?.clients) || 0;
+    if (!sessions) return 'None.';
+    const signedIn = `${sessions} signed in`;
+    return open ? `${signedIn}, ${open} open now.` : `${signedIn}, none open now.`;
+  };
+
+  // What a remote browser is told about its own access.
+  P._networkRemoteSummary = function(state) {
+    const perms = state?.permissions || {};
+    const on = NETWORK_PERMISSIONS.filter(([key]) => perms[key] === true).map(([, label]) => label.toLowerCase());
+    const off = NETWORK_PERMISSIONS.filter(([key]) => perms[key] !== true).map(([, label]) => label.toLowerCase());
+    const host = state?.hostName ? ` to ${state.hostName}` : '';
+    const lead = `You are connected${host} over the network.`;
+    if (!off.length) return `${lead} The host allows full control.`;
+    if (!on.length) return `${lead} The host allows viewing only.`;
+    return `${lead} Allowed: ${on.join(', ')}. Turned off on the host: ${off.join(', ')}.`;
+  };
+
+  P._applyNetworkState = function(state) {
+    if (!state) return;
+    this._networkState = state;
+    const $ = (id) => document.getElementById(id);
+    const host = $('network-host');
+    const remote = $('network-remote');
+
+    if (state.remote) {
+      if (host) host.hidden = true;
+      if (remote) remote.hidden = false;
+      const summary = $('network-remote-summary');
+      if (summary) summary.textContent = this._networkRemoteSummary(state);
+      return;
+    }
+
+    if (host) host.hidden = false;
+    if (remote) remote.hidden = true;
+    const config = state.config || {};
+    const status = state.status || {};
+
+    const enabled = $('network-enabled');
+    if (enabled) {
+      enabled.checked = config.enabled === true;
+      enabled.disabled = !config.hasPassword;
+    }
+
+    const statusEl = $('network-status');
+    if (statusEl) {
+      statusEl.textContent = this._networkStatusText(state);
+      statusEl.classList.toggle('network-status--error', Boolean(state.error || status.error));
+    }
+
+    const list = $('network-addresses');
+    if (list) {
+      const addresses = Array.isArray(status.addresses) ? status.addresses : [];
+      list.innerHTML = addresses.map((a) => `<li><code>${this._networkEscape(a.url)}</code></li>`).join('');
+      list.hidden = addresses.length === 0;
+    }
+
+    const encrypt = $('network-encrypt');
+    if (encrypt) encrypt.checked = config.encrypt !== false;
+    const fingerprint = $('network-fingerprint');
+    if (fingerprint) {
+      fingerprint.textContent = this._networkEncryptionText(state);
+      fingerprint.classList.toggle('network-status--error', config.encrypt === false);
+    }
+
+    const port = $('network-port');
+    if (port && document.activeElement !== port) port.value = String(config.port || '');
+
+    const save = $('network-password-save');
+    if (save) save.textContent = config.hasPassword ? 'Change password' : 'Set password';
+
+    const perms = config.permissions || {};
+    const allowAll = $('network-allow-all');
+    if (allowAll) allowAll.checked = perms.allowAll === true;
+    for (const [key] of NETWORK_PERMISSIONS) {
+      const box = $(`network-perm-${key}`);
+      if (!box) continue;
+      box.checked = perms.allowAll === true || perms[key] === true;
+      box.disabled = perms.allowAll === true;
+    }
+
+    const sessions = $('network-sessions');
+    if (sessions) sessions.textContent = this._networkSessionsText(status);
+    const signOutAll = $('network-sign-out-all');
+    if (signOutAll) signOutAll.disabled = !(Number(status.sessions) > 0);
+  };
+
+  P._networkEscape = function(text) {
+    return String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  };
+
+  P._refreshSettingsNetwork = async function() {
+    const api = window.electronAPI;
+    if (!api || typeof api.networkGetState !== 'function') return null;
+    try {
+      const state = await api.networkGetState();
+      this._applyNetworkState(state);
+      return state;
+    } catch (_) {
+      return null; // bridge unavailable
+    }
+  };
+
+  // Send a change to the main process and show what it answered.
+  P._networkUpdate = async function(patch) {
+    const api = window.electronAPI;
+    if (!api || typeof api.networkUpdate !== 'function') return null;
+    try {
+      const state = await api.networkUpdate(patch);
+      this._applyNetworkState(state);
+      if (state?.error && typeof this.announce === 'function') this.announce(state.error, { assertive: true });
+      return state;
+    } catch (error) {
+      this._applyNetworkState({ ...(this._networkState || {}), error: `Could not change network access: ${error.message}` });
+      return null;
+    }
+  };
+
+  P._networkSavePassword = async function() {
+    const api = window.electronAPI;
+    const input = document.getElementById('network-password');
+    if (!api || typeof api.networkSetPassword !== 'function' || !input) return null;
+    const password = String(input.value || '');
+    try {
+      const state = await api.networkSetPassword(password);
+      this._applyNetworkState(state);
+      if (state?.error) {
+        if (typeof this.announce === 'function') this.announce(state.error, { assertive: true });
+      } else {
+        input.value = '';
+        if (typeof this.announce === 'function') this.announce('Network access password saved');
+      }
+      return state;
+    } catch (error) {
+      this._applyNetworkState({ ...(this._networkState || {}), error: `Could not save the password: ${error.message}` });
+      return null;
+    }
+  };
+
+  P._bindSettingsNetwork = function() {
+    const $ = (id) => document.getElementById(id);
+    const api = window.electronAPI;
+
+    $('network-enabled')?.addEventListener('change', (event) => {
+      this._networkUpdate({ enabled: Boolean(event.target.checked) });
+    });
+
+    $('network-encrypt')?.addEventListener('change', (event) => {
+      this._networkUpdate({ encrypt: Boolean(event.target.checked) });
+    });
+
+    const port = $('network-port');
+    port?.addEventListener('change', () => {
+      const value = Number.parseInt(port.value, 10);
+      if (!Number.isInteger(value) || value < 1024 || value > 65535) {
+        this._applyNetworkState({ ...(this._networkState || {}), error: 'Choose a port from 1024 to 65535.' });
+        return;
+      }
+      this._networkUpdate({ port: value });
+    });
+
+    $('network-password-save')?.addEventListener('click', () => this._networkSavePassword());
+    $('network-password')?.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        this._networkSavePassword();
+      }
+    });
+
+    $('network-allow-all')?.addEventListener('change', (event) => {
+      this._networkUpdate({ permissions: { allowAll: Boolean(event.target.checked) } });
+    });
+    for (const [key] of NETWORK_PERMISSIONS) {
+      $(`network-perm-${key}`)?.addEventListener('change', (event) => {
+        this._networkUpdate({ permissions: { [key]: Boolean(event.target.checked) } });
+      });
+    }
+
+    $('network-sign-out-all')?.addEventListener('click', async () => {
+      if (!api || typeof api.networkSignOutAll !== 'function') return;
+      try { this._applyNetworkState(await api.networkSignOutAll()); } catch (_) { /* bridge unavailable */ }
+    });
+
+    $('network-remote-signout')?.addEventListener('click', () => api?.networkSignOut?.());
+    api?.onRemotePermissionsChanged?.((permissions) => {
+      if (this._networkState?.remote) this._applyNetworkState({ ...this._networkState, permissions });
+    });
+
+    return this._refreshSettingsNetwork();
+  };
+})();

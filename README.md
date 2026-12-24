@@ -38,11 +38,12 @@ A connected meter can also update itself from its card on the Control tab: **Che
 - Includes live device discovery and interaction workflow
 
 ### Settings
-The Settings dialog provides centralized configuration across four tabs:
+The Settings dialog provides centralized configuration across five tabs:
 - **General**: Theme (Dark, Light, Ocean, Carbon, Amber), demo mode (two simulated meters, off by default)
 - **Control**: Refresh rate, board layout, serial debug logging, auto-start polling on connect, and an "Add SWR / Return Loss Card" button
 - **Accessibility**: Spoken readouts, tuning tone, announcements, keyboard shortcuts
 - **Updates**: Version info, "Accept beta (pre-release) updates" checkbox, manual update check
+- **Network**: Use DWM Control from a browser on another device (off by default); see [Network Access](#network-access)
 
 Open Settings from the gear button in the title bar or the keyboard shortcut (Ctrl+, on Windows/Linux; Cmd+, on macOS). Press Escape to close and return focus.
 
@@ -83,6 +84,43 @@ The Updates tab includes a checkbox to control whether the app offers beta (pre-
 - Power and unit configuration
 - Measurement and sampling helpers
 - Polynomial regression workflow for analysis
+
+### Network Access
+DWM Control can serve its own interface to browsers on the same network, so a phone, tablet or another computer can watch and operate the meters attached to this one. It is off by default and nothing listens on the network until it is switched on.
+
+**Turning it on (computer with a screen):** Settings › Network. Set a password (8 characters or more; common ones are refused), tick "Allow access from other devices", then open one of the addresses shown, for example `https://192.168.1.20:8380`, in a browser on the other device.
+
+**What a remote browser may do** is chosen with the switches on the same tab. All are off to begin with, which means a remote browser can watch but change nothing:
+
+| Switch | Allows |
+| --- | --- |
+| Change meter settings | Range, element, statistics reset, meter name, save to the meter |
+| Restart a meter | The restart command |
+| Update firmware | Firmware upload and entering update mode |
+| Save workspaces and logs | Site View workspaces and stream logs written on the host |
+| Send raw commands | Anything else sent to a meter |
+| Allow everything | All of the above |
+
+Changes take effect immediately for browsers already connected. Choosing folders on the host, app updates and the Windows driver install are never available remotely.
+
+**Security:**
+- The connection is encrypted (HTTPS, TLS 1.2 or newer) with a certificate and private key generated on that computer the first time the feature is switched on. Nothing is shared between installs and no key ships with the app. Because the certificate is self-made, each browser shows a warning once; compare the fingerprint the browser shows with the one in Settings › Network, then continue. To use your own certificate instead, set `tlsCertPath` and `tlsKeyPath` in `network-access.json` in the app's data folder, or on a headless host run `dwm-control-server config --tls-cert <file> --tls-key <file>`.
+- One password, stored only as a salted scrypt hash. Five wrong tries lock that address out for 30 seconds, doubling up to 15 minutes.
+- Only addresses on the local network are answered. It is not designed to be exposed to the internet; use a VPN to reach it from elsewhere.
+- "Sign out all browsers" on the same tab ends every remote session.
+
+**Headless use (Raspberry Pi or any computer with no screen):** the Linux `.deb` also installs a `dwm-control-server` command and a service.
+
+```bash
+dwm-control-server set-password            # asks for the password, stores only its hash
+dwm-control-server config --allow meterSettings,firmware    # optional; default is view only
+sudo systemctl enable --now dwm-control-server@$USER        # start now and at every boot
+journalctl -u dwm-control-server@$USER -n 20             # addresses and certificate fingerprint
+```
+
+The user running it must be in the `dialout` group (and `plugdev` for firmware updates). Run either the desktop app or the service on one computer, not both, since each would claim the meters. From a source checkout the same server starts with `npm run serve -- run`.
+
+Tested with Chromium and WebKit; Firefox runs in CI. Any current browser works; there is nothing to install on the remote device.
 
 ### In-App Updates
 - Header button lets users check for updates manually
@@ -205,6 +243,9 @@ Internal maintainer checklist is available in:
 - index.html: App layout and tabs
 - styles.css: Main UI styling
 - styles-control.css: Additional control-specific styling
+- lib/core: Everything the app does that is not a window: meter connections shared between clients, firmware, Site View storage
+- lib/remote-access: Self-contained network server module (sign-in, sessions, encryption, permissions); no third-party code
+- lib/web: Glue between the two, the headless entry point, and the browser-side bridge
 - Programs: Bundled binary resources including DFU tooling
 
 ## License

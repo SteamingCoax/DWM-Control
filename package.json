@@ -16,6 +16,9 @@
     "dev:no-gpu": "npx electron . --disable-gpu",
     "rebuild": "electron-rebuild",
     "test": "node --test \"test/**/*.spec.js\"",
+    "test:e2e": "node --test --test-concurrency=1 \"e2e/**/*.e2e.js\"",
+    "serve": "node lib/web/headless.js",
+    "serve:sim": "node test/helpers/sim-server.js",
     "package": "electron-forge package",
     "make": "electron-forge make",
     "build": "electron-builder --publish=never",
@@ -257,7 +260,8 @@
     "@electron/fuses": "^1.8.0",
     "electron": "^42.3.0",
     "electron-builder": "^25.1.8",
-    "electron-rebuild": "^3.2.9"
+    "electron-rebuild": "^3.2.9",
+    "playwright": "1.63.0"
   },
   "dependencies": {
     "dwm-core": "git+https://github.com/SteamingCoax/dwm-core.git#4806bc5bcd3d914574051b6d51ad1075c716e9a8",
