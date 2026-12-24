@@ -103,7 +103,8 @@ describe('files sent from a browser', () => {
     const lines = [];
     const result = await service.uploadFirmware({ hexFilePath: saved.filePath, deviceInfo: { serial: 'ABC' } }, { remote: true, onLine: (l) => lines.push(l) });
     assert.deepEqual(result, { success: true, error: undefined, output: 'done' });
-    assert.deepEqual(uploads, [{ hexPath: saved.filePath, serial: 'ABC' }]);
+    // The file is flashed by its real path (on macOS the temp folder is reached through a link).
+    assert.deepEqual(uploads, [{ hexPath: fs.realpathSync(saved.filePath), serial: 'ABC' }]);
     assert.deepEqual(lines, ['Download [====] 50%']);
   });
 

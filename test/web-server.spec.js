@@ -465,7 +465,7 @@ describe('remote calls', () => {
     await browser.openEvents();
     const flashed = await browser.rpc('upload-firmware', { hexFilePath: stored, deviceInfo: { serial: '2077' } });
     assert.equal(flashed.success, true);
-    assert.deepEqual(s.sim.dfu.uploads, [{ hexPath: stored, serial: '2077' }]);
+    assert.deepEqual(s.sim.dfu.uploads, [{ hexPath: fs.realpathSync(stored), serial: '2077' }]);
     await waitFor(() => browser.named('upload-progress').length === 3);
     assert.match(browser.named('upload-progress')[2].data, /100%/);
 
