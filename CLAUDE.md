@@ -82,7 +82,7 @@ Module responsibilities:
 - `deembed.js`: De-Embed tab.
 - `site-view.js` + `site-view-components.js`: SVG schematic editor (Site View tab); components export `window.SiteViewComponents`.
 
-Tabs are toggled by `tabSettings` in the `DWMControl` constructor (the terminal tab is currently off).
+Tabs are toggled by `tabSettings` in the `DWMControl` constructor.
 
 ### Multi-meter model
 
