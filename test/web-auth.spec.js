@@ -64,6 +64,21 @@ describe('LoginLimiter', () => {
     assert.equal(limiter.check('1.2.3.4').retryAfterMs, 15 * 60 * 1000, 'capped');
   });
 
+  it('does not end a lock-out early when the computer\'s date is set forward', () => {
+    const limiter = new LoginLimiter(); // its own clock
+    for (let i = 0; i < 5; i++) limiter.fail('1.2.3.4');
+    const realNow = Date.now;
+    try {
+      Date.now = () => realNow() + 24 * 60 * 60 * 1000;
+      const check = limiter.check('1.2.3.4');
+      assert.equal(check.allowed, false);
+      assert.ok(check.retryAfterMs > 29000 && check.retryAfterMs <= 30000, `${check.retryAfterMs} ms left`);
+      assert.equal(limiter.isLocked('1.2.3.4'), true);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
   it('forgives after a success, and after a quiet period', () => {
     const { limiter, advance } = make();
     for (let i = 0; i < 4; i++) limiter.fail('a');
