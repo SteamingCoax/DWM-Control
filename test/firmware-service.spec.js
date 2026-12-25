@@ -261,10 +261,12 @@ describe('latest release', () => {
     assert.equal(result.filePath, path.join(service.downloadsDir, 'evil.hex'));
   });
 
-  it('refuses a download that is not https, and gives up on a redirect loop', async () => {
+  it('refuses a download that is not https', async () => {
     service.https = fakeHttps({ [API]: { status: 200, body: release('a.hex', 'http://plain.example/a.hex') } });
     await assert.rejects(service.downloadLatestFirmware(), /not an https address/);
+  });
 
+  it('gives up on a redirect loop', async () => {
     service.https = fakeHttps({
       [API]: { status: 200, body: release('a.hex', 'https://loop.example/a') },
       'https://loop.example/a': { status: 302, headers: { location: 'https://loop.example/a' } },
@@ -298,10 +300,39 @@ describe('latest release', () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
   });
 
-  it('reports a release without firmware and an API failure', async () => {
+  it('reports a release without firmware', async () => {
     service.https = fakeHttps({ [API]: { status: 200, body: JSON.stringify({ tag_name: 'v1', assets: [{ name: 'notes.txt' }] }) } });
     await assert.rejects(service.downloadLatestFirmware(), /No \.hex file found/);
+  });
+
+  it('reports an API failure', async () => {
     service.https = fakeHttps({ [API]: { status: 403, body: '' } });
     await assert.rejects(service.getLatestFirmwareVersion(), /GitHub API returned status 403/);
+  });
+
+  it('asks GitHub once however many clients ask, and keeps the answer for a while', async () => {
+    let asked = 0;
+    const real = fakeHttps({ [API]: { status: 200, body: release('a.hex', 'https://dl.example/a.hex') }, 'https://dl.example/a.hex': { status: 200, body: HEX } });
+    service.https = { ...real, request: (...args) => { asked += 1; return real.request(...args); } };
+    const answers = await Promise.all([service.getLatestFirmwareVersion(), service.getLatestFirmwareVersion(), service.getLatestFirmwareVersion()]);
+    assert.equal(asked, 1);
+    assert.ok(answers.every((a) => a.tag_name === answers[0].tag_name && a.tag_name));
+    await service.getLatestFirmwareVersion();
+    await service.downloadLatestFirmware();
+    assert.equal(asked, 1, 'the download uses the release it already knows about');
+  });
+
+  it('does not keep asking GitHub after a failure', async () => {
+    let asked = 0;
+    const real = fakeHttps({ [API]: { status: 403, body: '' } });
+    service.https = { ...real, request: (...args) => { asked += 1; return real.request(...args); } };
+    for (let i = 0; i < 5; i++) await assert.rejects(service.getLatestFirmwareVersion(), /status 403/);
+    assert.equal(asked, 1);
+  });
+
+  it('refuses a download that is larger than any firmware', async () => {
+    service.https = fakeHttps({ [API]: { status: 200, body: release('a.hex', 'https://dl.example/a.hex') }, 'https://dl.example/a.hex': { status: 200, body: 'x'.repeat(9 * 1024 * 1024) } });
+    await assert.rejects(service.downloadLatestFirmware(), /too large to be firmware/);
+    assert.equal(fs.existsSync(path.join(service.downloadsDir, 'a.hex')), false);
   });
 });
