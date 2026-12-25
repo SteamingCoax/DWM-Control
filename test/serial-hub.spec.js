@@ -352,6 +352,106 @@ describe('identical readings are asked for once', () => {
   });
 });
 
+describe('identical readings: nobody is left without an answer', () => {
+  it('asks again for a client whose question came after the answer, even before the write has finished', async () => {
+    client('a'); client('b');
+    await hub.open('a', PORT); await hub.open('b', PORT);
+    // A busy host: the meter's reply is read before the write is reported as done.
+    manager.write = async (portPath, data) => {
+      const reply = meter.handle(String(data).replace(/\r?\n$/, ''));
+      manager.emit('data', { portPath, data: `${reply}\r\n` });
+      await sleep(20);
+    };
+    const first = hub.write('a', PORT, frame('pwr.snap', 1));
+    await waitFor(() => inbox.a.length === 1);
+    const second = hub.write('b', PORT, frame('pwr.snap', 7));
+    await Promise.all([first, second]);
+    await waitFor(() => inbox.b.length === 1);
+    assert.match(lines('b')[0], /cmd=pwr\.snap req=7 /);
+    assert.equal(inbox.a.length, 1);
+    assert.equal(meter.frames.length, 2);
+  });
+
+  it('still answers a client that joins a reading after another client has let go of the port', async () => {
+    setup({ replyWaitMs: 300 }, { replyDelayMs: 40 });
+    client('a'); client('b'); client('c');
+    await hub.open('a', PORT); await hub.open('b', PORT); await hub.open('c', PORT);
+    const first = hub.write('a', PORT, frame('pwr.snap', 1));
+    await sleep(5);
+    await hub.close('c', PORT);
+    const second = hub.write('b', PORT, frame('pwr.snap', 7));
+    await Promise.all([first, second]);
+    await waitFor(() => inbox.a.length === 1 && inbox.b.length === 1);
+    assert.match(lines('a')[0], / req=1 /);
+    assert.match(lines('b')[0], / req=7 /);
+    assert.equal(meter.frames.length, 1, 'one question on the wire');
+    assert.equal(inbox.c.length, 0);
+  });
+
+  it('still answers a client that joins a reading whose only asker has just left', async () => {
+    setup({ replyWaitMs: 300 }, { replyDelayMs: 40 });
+    client('a'); client('b');
+    await hub.open('a', PORT); await hub.open('b', PORT);
+    const first = hub.write('a', PORT, frame('pwr.snap', 1));
+    await sleep(5);
+    await hub.close('a', PORT);
+    const second = hub.write('b', PORT, frame('pwr.snap', 7));
+    await Promise.all([first, second]);
+    await waitFor(() => inbox.b.length === 1);
+    assert.match(lines('b')[0], / req=7 /);
+    assert.equal(inbox.a.length, 0);
+    assert.equal(hub.ports.get(PORT).requests.size, 0);
+  });
+
+  it('gives every client exactly its own answers through a meter that is slow, silent or late at random', async () => {
+    setup({ replyWaitMs: 25, queueMaxAgeMs: 5000 });
+    const ids = ['a', 'b', 'c', 'd'].map((id) => client(id));
+    for (const id of ids) await hub.open(id, PORT);
+    let seed = 12345;
+    const random = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    // Replies come back after 0 to 40 ms (some after the hub has stopped waiting), one in
+    // twelve never, and now and then twice.
+    manager.write = async (portPath, data) => {
+      const reply = meter.handle(String(data).replace(/\r?\n$/, ''));
+      const roll = random();
+      if (roll < 1 / 12) return;
+      const send = () => { if (manager.isOpen(portPath)) manager.emit('data', { portPath, data: `${reply}\r\n` }); };
+      setTimeout(send, Math.floor(random() * 40));
+      if (roll > 0.95) setTimeout(send, 45);
+    };
+    const asked = { a: new Map(), b: new Map(), c: new Map(), d: new Map() };
+    const metrics = ['avg', 'pep', 'inst'];
+    const writes = [];
+    for (let round = 0; round < 60; round++) {
+      for (const id of ids) {
+        const req = `${id}${round}`;
+        const met = metrics[Math.floor(random() * metrics.length)];
+        asked[id].set(req, met);
+        writes.push(hub.write(id, PORT, frame('pwr.get', req, `met=${met}`)));
+      }
+      if (round === 30) { await hub.close('d', PORT); await hub.open('d', PORT); }
+      await sleep(Math.floor(random() * 6));
+    }
+    await Promise.allSettled(writes);
+    await sleep(120);
+    let answered = 0;
+    for (const id of ids) {
+      const seen = new Set();
+      for (const line of lines(id)) {
+        const req = / req=(\S+)/.exec(line)[1];
+        const met = / met=(\S+)/.exec(line)[1];
+        assert.ok(asked[id].has(req), `${id} was sent a reply to ${req}, which it never asked`);
+        assert.equal(met, asked[id].get(req), `${id} ${req} got the answer to another question`);
+        assert.ok(!seen.has(req), `${id} got ${req} twice`);
+        seen.add(req);
+        answered += 1;
+      }
+    }
+    assert.ok(answered > 150, `${answered} of 240 answered`);
+    assert.ok(meter.frames.length < 240, 'identical questions were shared');
+  });
+});
+
 describe('sharing a port', () => {
   it('opens the port once and closes it when the last client lets go', async () => {
     client('a'); client('b');
@@ -562,6 +662,22 @@ describe('listPorts', () => {
     assert.equal(x, y);
     assert.equal(y, z);
     assert.equal(x[0].path, PORT);
+  });
+
+  it('keeps scanning when the computer\'s clock is set back', async () => {
+    setup({ listCacheMs: 10 });
+    let scans = 0;
+    hub._listPorts = async () => { scans += 1; return manager.listPorts(); };
+    const realNow = Date.now;
+    try {
+      await hub.listPorts();
+      Date.now = () => realNow() - 6 * 60 * 60 * 1000; // someone corrected the date by six hours
+      await sleep(20);
+      await hub.listPorts();
+    } finally {
+      Date.now = realNow;
+    }
+    assert.equal(scans, 2);
   });
 
   it('scans again once the cache is old', async () => {
