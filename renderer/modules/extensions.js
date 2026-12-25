@@ -739,14 +739,6 @@
         }
     };
 
-    DWMControl.prototype.appendTerminalOutput = function appendTerminalOutput(message) {
-        if (this.xterm) {
-            this.xterm.write(message);
-        } else {
-            this.appendOutput(message);
-        }
-    };
-
     DWMControl.prototype.appendSerialMonitor = function appendSerialMonitor(message) {
         try {
             const serialMonitor = document.getElementById('serial-monitor-output');
