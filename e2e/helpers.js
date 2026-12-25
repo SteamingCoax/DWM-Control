@@ -20,7 +20,16 @@ async function openPage(browser, options = {}) {
   const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, acceptDownloads: true, ignoreHTTPSErrors: true, ...options });
   const page = await context.newPage();
   const problems = [];
-  page.on('pageerror', (error) => problems.push(`page error: ${error.message}`));
+  page.on('pageerror', (error) => {
+    // WebKit writes "Fetch API cannot load <url> due to access control checks" to its
+    // console for every request a navigation cancels (signing out, a reload), whether or
+    // not the page handles the failure, and Playwright reports that line as a page error.
+    // It is the same event as the cancelled requests ignored below. The app only talks to
+    // its own origin; a real cross-origin failure would still fail the Chromium and
+    // Firefox runs, which word it differently.
+    if (/due to access control checks/.test(error.message)) return;
+    problems.push(`page error: ${error.message}`);
+  });
   page.on('console', (message) => {
     if (message.type() === 'error') problems.push(`console error: ${message.text()}`);
   });
