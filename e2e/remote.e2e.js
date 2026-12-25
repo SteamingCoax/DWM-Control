@@ -49,7 +49,12 @@ describe(`[${BROWSER}] signing in`, () => {
     await p.goto(`${server.origin}/`);
     await p.waitForURL(`${server.origin}/login`);
     assert.equal(await p.title(), 'DWM Control - Sign in');
-    assert.equal(await p.getByLabel('Password').count(), 1, 'the field has a label');
+    assert.equal(await p.getByLabel('Password', { exact: true }).count(), 1, 'the field has a label');
+    await p.fill('#login-password', 'typed-blind');
+    await p.getByLabel('Show password').check();
+    assert.equal(await p.getAttribute('#login-password', 'type'), 'text');
+    await p.getByLabel('Show password').uncheck();
+    assert.equal(await p.getAttribute('#login-password', 'type'), 'password');
     assert.equal(await p.locator('#login-insecure').isVisible(), false, 'the connection is encrypted');
 
     await p.fill('#login-password', 'not-the-password');
@@ -337,6 +342,44 @@ describe(`[${BROWSER}] firmware from the browser`, () => {
     assert.equal(result.success, false);
     assert.equal(result.notAllowed, true);
     assert.equal(server.sim.dfu.uploads.length, 0);
+  });
+});
+
+describe(`[${BROWSER}] on a phone`, () => {
+  it('fits a narrow screen: nothing cut off, every tab reachable, one meter per row', async () => {
+    await start({ permissions: { meterSettings: true } });
+    const p = await page({ viewport: { width: 390, height: 844 } });
+    await signIn(p, server);
+    await waitForMeters(p);
+
+    const layout = await p.evaluate(() => {
+      const box = (el) => { const r = el.getBoundingClientRect(); return { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) }; };
+      const visible = (sel) => [...document.querySelectorAll(sel)].filter((el) => el.offsetParent !== null);
+      return {
+        width: document.documentElement.clientWidth,
+        scrollWidth: document.documentElement.scrollWidth,
+        tabs: visible('.tab-button').map((el) => ({ text: el.textContent.trim(), ...box(el) })),
+        actions: ['#remote-badge', '#remote-signout', '#settings-button'].map((sel) => ({ sel, ...box(document.querySelector(sel)) })),
+        cards: visible('.meter-card').map(box),
+        buttons: visible('.meter-card-header-right button').map((el) => ({ text: el.textContent.trim(), ...box(el) })),
+      };
+    });
+
+    assert.equal(layout.scrollWidth, layout.width, 'the page does not scroll sideways');
+    assert.deepEqual(layout.tabs.map((t) => t.text), ['Control', 'Firmware Upload', 'De-Embed', 'Site View']);
+    for (const item of [...layout.tabs, ...layout.actions, ...layout.buttons]) {
+      assert.ok(item.left >= 0 && item.right <= layout.width, `${item.text || item.sel} is inside the screen (${item.left}..${item.right})`);
+    }
+    for (const item of [...layout.tabs, ...layout.buttons]) assert.ok(item.height >= 40, `${item.text} is tall enough to tap (${item.height}px)`);
+    assert.equal(layout.cards.length, 2);
+    assert.ok(layout.cards[1].top > layout.cards[0].top + 100, 'the second meter is below the first');
+    assert.ok(layout.cards.every((c) => c.width > layout.width * 0.9), 'each meter uses the full width');
+
+    await p.click('#tab-firmware');
+    await p.locator('#firmware-panel').waitFor({ state: 'visible' });
+    await p.click('#tab-control');
+    assert.match(await readingOf(p, METER_A), /watts of 200 watts full scale$/);
+    assertHealthy(p);
   });
 });
 
