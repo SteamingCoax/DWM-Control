@@ -7,7 +7,6 @@
     }
 
     DWMControl.prototype.setupDeEmbed = function setupDeEmbed() {
-        console.log('setupDeEmbed called - initializing De-Embed functionality');
 
         this.deembedData = {
             points: [],
@@ -21,8 +20,6 @@
         this.generateDataEntryFields();
         this.setupDeEmbedEvents();
         this.updateUploadButtonState();
-
-        console.log('setupDeEmbed completed');
     };
 
     DWMControl.prototype.loadDeEmbedConfig = function loadDeEmbedConfig() {
@@ -178,7 +175,6 @@
     };
 
     DWMControl.prototype.setupDeEmbedEvents = function setupDeEmbedEvents() {
-        console.log('setupDeEmbedEvents called - setting up event listeners');
 
         const dataPointsSelect = document.getElementById('data-points-select');
         if (dataPointsSelect) {
@@ -278,10 +274,8 @@
         const computeBtn = document.getElementById('compute-btn');
         if (computeBtn) {
             computeBtn.addEventListener('click', () => {
-                console.log('Compute button clicked!');
                 this.computePolynomialFit();
             });
-            console.log('Compute button event listener attached successfully');
         } else {
             console.error('Compute button not found in DOM');
         }
@@ -292,6 +286,22 @@
                 this.uploadCoefficients();
             });
         }
+    };
+
+    // The detector voltage of the active meter, in millivolts: the `pvolt` field of a
+    // power snapshot (field 7 of `d`, see the USB API reference).
+    DWMControl.prototype.readDetectorVoltage = async function readDetectorVoltage() {
+        const key = this.activeMeterKey;
+        const record = key ? this.meterRegistry.get(key) : null;
+        if (!record || record.connectionState !== 'connected') {
+            throw new Error('Connect a meter first');
+        }
+        const snapshot = await this.sendApiCommand(key, 'pwr.snap', {}, { timeoutMs: 2000 });
+        const millivolts = Number.parseFloat(String(snapshot.d || '').split(',')[6]);
+        if (!Number.isFinite(millivolts)) {
+            throw new Error('The meter did not report a detector voltage');
+        }
+        return millivolts;
     };
 
     DWMControl.prototype.sampleVoltage = async function sampleVoltage(index) {
@@ -305,12 +315,8 @@
             btn.disabled = true;
             btn.textContent = 'Sampling...';
 
-            const result = await window.electronAPI.sampleVoltage();
-            if (!result.success) {
-                throw new Error(result.error || 'Failed to sample voltage');
-            }
-
-            const voltage = result.voltage.toFixed(2);
+            const millivolts = await this.readDetectorVoltage();
+            const voltage = millivolts.toFixed(2);
             this.deembedData.points[index].voltage = Number.parseFloat(voltage);
             voltageDisplay.textContent = `${voltage} mV`;
             voltageDisplay.classList.add('has-value');
@@ -325,7 +331,6 @@
 
     DWMControl.prototype.computePolynomialFit = async function computePolynomialFit() {
         try {
-            console.log('computePolynomialFit called');
             this.appendOutput('Starting polynomial fit computation...');
 
             const additionalValidPoints = this.deembedData.points.slice(1).filter((point) => (
@@ -451,36 +456,12 @@
         uploadBtn.title = 'Upload coefficients to the connected device';
     };
 
+    // The meter firmware has no USB command for writing coefficients (see the USB API
+    // reference), so nothing can be sent yet. Its controls are hidden (.upload-section in
+    // styles-control.css); this says so plainly if it is ever reached.
     DWMControl.prototype.uploadCoefficients = async function uploadCoefficients() {
-        if (!this.currentCoefficients) {
-            this.appendOutput('Error: No coefficients available to upload', 'error');
-            return;
-        }
-
-        if (!this.isConnected) {
-            this.appendOutput('Error: No device connected. Please connect to a device before uploading coefficients.', 'error');
-            return;
-        }
-
-        const elementSlot = document.getElementById('element-slot-select').value;
-        const uploadBtn = document.getElementById('upload-coefficients-btn');
-
-        try {
-            uploadBtn.disabled = true;
-            uploadBtn.innerHTML = '<span class="btn-icon">...</span> Uploading...';
-
-            this.appendOutput(`Uploading coefficients to element slot ${elementSlot}...`);
-            await new Promise((resolve) => setTimeout(resolve, 1000));
-
-            this.appendOutput(` Coefficients successfully uploaded to element slot ${elementSlot}`);
-            this.appendOutput(`- COEF 1: ${this.currentCoefficients[0].toFixed(3)}`);
-            this.appendOutput(`- COEF 2: ${this.currentCoefficients[1].toFixed(3)}`);
-            this.appendOutput(`- COEF 3: ${this.currentCoefficients[2].toFixed(3)}`);
-        } catch (error) {
-            this.appendOutput(`Error uploading coefficients: ${error.message}`, 'error');
-        } finally {
-            uploadBtn.disabled = false;
-            uploadBtn.innerHTML = '<span class="btn-icon"></span> Upload Coefficients';
-        }
+        const message = 'Coefficients cannot be uploaded: the meter firmware has no command for it yet. Nothing was sent.';
+        this.appendOutput(message, 'error');
+        if (typeof this.announce === 'function') this.announce(message, { assertive: true });
     };
 })();

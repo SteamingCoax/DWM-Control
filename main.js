@@ -306,7 +306,7 @@ const SHARED_CHANNELS = [
   'check-winusb-driver', 'get-dfu-devices', 'upload-firmware', 'get-file-stats',
   'download-latest-firmware', 'get-latest-firmware-version',
   'get-serial-ports', 'open-serial-port', 'close-serial-port', 'write-serial',
-  'sample-voltage', 'polynomial-regression',
+  'polynomial-regression',
   'sv-ws-list', 'sv-ws-save', 'sv-ws-load', 'sv-ws-delete', 'sv-ws-rename', 'sv-ws-duplicate',
   'sv-log-get-dir', 'sv-log-open', 'sv-log-row', 'sv-log-close',
   'get-app-version',
