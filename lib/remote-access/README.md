@@ -107,6 +107,7 @@ The server adds `/web/remote-client.js` to the page. It defines `window.RemoteAc
 ```js
 RemoteAccess.rpc('gpio:setRelay', 2, true)        // Promise; rejects as the desktop call would
 RemoteAccess.on('gpio:relay', (payload) => {})    // returns an unsubscribe function
+RemoteAccess.off('gpio:relay', callback)          // removes that one listener; without a callback, every listener for the channel
 RemoteAccess.upload('preset', file)
 RemoteAccess.pickFile('.json'), .readText(file), .download(name, text), .notify(text)
 RemoteAccess.session()                            // { app, version, hostName, secure, permissions }
