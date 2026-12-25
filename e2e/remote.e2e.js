@@ -139,6 +139,31 @@ describe(`[${BROWSER}] live readings`, () => {
     assertHealthy(p);
   });
 
+  it('lets a second listener come and go without disturbing the page', async () => {
+    await start({ permissions: { allowAll: true } });
+    const p = await page();
+    await signIn(p, server);
+    await waitForMeters(p);
+    // Someone watching the same events (a script in the console, an add-on) adds a
+    // listener and takes it away again, both ways the client offers.
+    const seen = await p.evaluate(async () => {
+      let count = 0;
+      const first = () => { count += 1; };
+      const second = () => { count += 1; };
+      const unsubscribe = window.RemoteAccess.on('serial-data', first);
+      window.RemoteAccess.on('serial-data', second);
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      unsubscribe();
+      window.RemoteAccess.off('serial-data', second);
+      return count;
+    });
+    assert.ok(seen > 4, `the extra listeners saw ${seen} events`);
+    // The page's own listener is still there: readings keep following the meter.
+    server.meters[0].watts = 120;
+    await p.waitForFunction((sid) => /^AVG 11\d/.test(document.getElementById(`meter-${sid}-gauge-sr-L`).textContent), METER_A.sid, { timeout: 10000 });
+    assertHealthy(p);
+  });
+
   it('serves two browsers at once without mixing them up', async () => {
     await start({ permissions: { allowAll: true } });
     const a = await page();
