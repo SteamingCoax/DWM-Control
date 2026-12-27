@@ -191,6 +191,9 @@ describe('one frame at a time', () => {
   });
 
   it('does not stall when the reply beats the write callback', async () => {
+    // One stalled frame costs a whole replyWaitMs, so make that far longer than five
+    // frame gaps can take even where a 1 ms timer is rounded up to ~16 ms (Windows).
+    setup({ replyWaitMs: 300 });
     client('a');
     await hub.open('a', PORT);
     // A transport that delivers the reply before its write promise settles.
@@ -201,7 +204,8 @@ describe('one frame at a time', () => {
     const started = Date.now();
     for (let i = 0; i < 5; i++) await hub.write('a', PORT, frame('pwr.snap', i));
     await waitFor(() => inbox.a.length === 5);
-    assert.ok(Date.now() - started < 50, 'five frames did not each wait out replyWaitMs');
+    const took = Date.now() - started;
+    assert.ok(took < 300, `no frame waited out replyWaitMs (${took} ms)`);
   });
 
   it('does not wait for a reply to a frame that has no request id', async () => {
