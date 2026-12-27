@@ -56,6 +56,14 @@
   --border-medium: var(--color-gray-300);
   --border-dark: var(--color-gray-400);
 
+  /* Names used throughout styles-control.css and styles-site-view.css. They follow the
+     theme through the variables they point at. (They used to be undefined, which made
+     the browser drop every rule that used them: no border, inherited colour.) */
+  --border-color: var(--border-light);
+  --text-muted: var(--text-secondary);
+  --accent-primary: var(--color-primary);
+  --text-sm: var(--font-size-sm);
+
   /* Shadows */
   --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
   --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);

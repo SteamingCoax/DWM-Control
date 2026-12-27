@@ -25,7 +25,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   
   // De-Embed functionality
-  sampleVoltage: () => ipcRenderer.invoke('sample-voltage'),
   polynomialRegression: (data) => ipcRenderer.invoke('polynomial-regression', data),
   
   // Auto-updater APIs

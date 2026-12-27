@@ -238,6 +238,13 @@ jobs:
         run: |
           DEB="$(find dist -maxdepth 1 -name '*.deb' | head -n 1)"
           [ -n "$DEB" ] || { echo "deb not built" >&2; exit 1; }
+          # "depends" in package.json replaces electron-builder's own list, so it must carry
+          # that list too. libusb is what the bundled dfu-util links against.
+          DEPENDS="$(dpkg-deb -f "$DEB" Depends)"
+          echo "Depends: $DEPENDS"
+          for d in libgtk-3-0 libnotify4 libnss3 libxss1 libxtst6 xdg-utils libatspi2.0-0 libuuid1 libsecret-1-0 libusb-1.0-0; do
+            echo "$DEPENDS" | tr ',' '\n' | grep -qx " *$d" || { echo "deb: dependency $d missing" >&2; exit 1; }
+          done
           for s in postinst postrm; do
             dpkg-deb --ctrl-tarfile "$DEB" | tar -xO "./$s" > "dist/$s"
             echo "== $s =="; cat "dist/$s"

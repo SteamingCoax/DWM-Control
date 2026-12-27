@@ -31,3 +31,89 @@ html.remote-no-rawCommands [data-meter-action="send-raw"] {
   opacity: 0.45;
   pointer-events: none;
 }
+
+/* ── Phones and other narrow screens ─────────────────────────────────────────
+   The desktop layout assumes a window; a phone gets the same app rearranged so that
+   nothing is cut off: the title bar on two rows, one meter per row, controls that wrap. */
+@media (max-width: 640px) {
+  html[data-remote] {
+    --nav-height: auto;
+  }
+
+  /* Row 1: the app name, the "Remote" badge, Sign out and Settings. Row 2: the tabs. */
+  html[data-remote] .tab-navigation {
+    flex-wrap: wrap;
+    padding: 6px 10px 0;
+    overflow-x: visible;
+  }
+  html[data-remote] .titlebar-app-name {
+    order: 1;
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding-right: 8px;
+  }
+  html[data-remote] .app-version-badge {
+    display: none; /* shown in Settings; there is no room for it here */
+  }
+  html[data-remote] .titlebar-actions {
+    order: 1;
+    flex: 0 0 auto;
+    gap: 6px;
+  }
+  html[data-remote] .titlebar-spacer {
+    order: 2;
+    flex: 0 0 100%;
+    height: 0;
+  }
+  html[data-remote] .tab-button {
+    order: 3;
+    flex: 1 1 auto;
+    justify-content: center;
+    min-height: 44px;
+    padding: 8px 6px;
+    font-size: 0.8125rem;
+  }
+  html[data-remote] .tab-label {
+    display: inline;
+  }
+  html[data-remote] .tab-icon {
+    display: none;
+  }
+  html[data-remote] .titlebar-actions .update-btn {
+    min-width: 0;
+    min-height: 40px;
+    padding: 0.4rem 0.75rem;
+  }
+
+  /* One meter per row, whichever board layout was chosen on a wide screen. */
+  html[data-remote] .meter-board[data-board-layout] {
+    display: flex;
+    flex-direction: column;
+  }
+  html[data-remote] .meter-drag-handle {
+    display: none; /* with one meter per row there is nothing to rearrange by dragging */
+  }
+  html[data-remote] .meter-card-header-right {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    gap: 8px;
+  }
+  html[data-remote] .meter-card-header-right button {
+    min-height: 40px;
+  }
+  html[data-remote] .meter-gauge-radial-panel {
+    min-width: 0;
+  }
+  html[data-remote] .meter-gauge-radial-panel select {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  /* Dialogs use the whole screen width. */
+  html[data-remote] #app-settings-dialog {
+    width: 100vw;
+    max-width: 100vw;
+  }
+}

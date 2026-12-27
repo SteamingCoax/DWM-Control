@@ -4,6 +4,18 @@
         console.error('DWMControl not defined before control module loaded');
         return;
     }
+    // Where to draw a scale label so that all of it stays on the canvas. The labels at the
+    // two ends of the scale sit at the canvas edge, and on a narrow gauge the last
+    // characters of the full-scale value ("200W") were cut off.
+    function labelXInside(ctx, text, x, canvasWidth) {
+        if (typeof ctx.measureText !== 'function') return x;
+        const width = ctx.measureText(text).width;
+        const margin = 2;
+        if (ctx.textAlign === 'left') return Math.min(x, canvasWidth - margin - width);
+        if (ctx.textAlign === 'right') return Math.max(x, margin + width);
+        return Math.min(Math.max(x, margin + width / 2), canvasWidth - margin - width / 2);
+    }
+
     DWMControl.prototype._parseRangeMultiplier = function(rangeStr) {
         return window.DWMProtocol.parseRangeMultiplier(rangeStr);
     };
@@ -335,7 +347,8 @@
             ctx.font         = `bold ${fSize}px monospace`;
             ctx.textAlign    = cosA < -0.12 ? 'right' : cosA > 0.12 ? 'left' : 'center';
             ctx.textBaseline = sinA < -0.12 ? 'bottom' : sinA > 0.12 ? 'top' : 'middle';
-            ctx.fillText(fmtTick((scaleMax || 0) * p), lx, ly);
+            const tickText = fmtTick((scaleMax || 0) * p);
+            ctx.fillText(tickText, labelXInside(ctx, tickText, lx, cssW), ly);
         }
 
         // ── Needle
@@ -580,7 +593,7 @@
                 ctx.font         = `bold ${fSize}px monospace`;
                 ctx.textAlign    = cosA < -0.12 ? 'right' : cosA > 0.12 ? 'left' : 'center';
                 ctx.textBaseline = sinA < -0.12 ? 'bottom' : sinA > 0.12 ? 'top' : 'middle';
-                ctx.fillText(td.label, lx, ly);
+                ctx.fillText(td.label, labelXInside(ctx, td.label, lx, cssW), ly);
             }
         }
 

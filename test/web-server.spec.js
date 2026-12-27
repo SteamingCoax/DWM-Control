@@ -404,11 +404,51 @@ describe('remote calls', () => {
 
   it('limits how many tabs can be connected', async () => {
     const tabs = [browser, browser.tab(), browser.tab(), browser.tab()];
-    for (const tab of tabs) await tab.rpc('get-serial-ports');
-    const extra = browser.tab();
-    const response = await extra.post('/api/rpc/get-serial-ports', { args: [] });
-    assert.equal(response.status, 503);
-    assert.match(response.json.error, /Too many browsers/);
+    try {
+      for (const tab of tabs) { await tab.openEvents(); await tab.rpc('get-serial-ports'); }
+      const extra = browser.tab();
+      const response = await extra.post('/api/rpc/get-serial-ports', { args: [] });
+      assert.equal(response.status, 503);
+      assert.match(response.json.error, /Too many browsers/);
+      assert.equal(s.service.server.clients.size, 4);
+      for (const tab of tabs) assert.ok(s.service.server.clients.get(`web:${tab.clientId}`).stream, 'a connected tab is never dropped');
+    } finally {
+      for (const tab of tabs) tab.closeEvents();
+    }
+  });
+
+  it('gives a new tab the place of one that has gone away, longest gone first', async () => {
+    const web = s.service.server;
+    const stay = [browser, browser.tab()];
+    const gone = [browser.tab(), browser.tab()];
+    try {
+      for (const tab of stay) { await tab.openEvents(); await tab.rpc('get-serial-ports'); }
+      for (const tab of gone) { await tab.openEvents(); await tab.rpc('open-serial-port', { portPath: PORT_A }); }
+      gone[1].closeEvents();                       // a page reloaded or closed: its place is held for a while
+      await waitFor(() => !web.clients.get(`web:${gone[1].clientId}`).stream);
+      gone[0].closeEvents();
+      await waitFor(() => !web.clients.get(`web:${gone[0].clientId}`).stream);
+      assert.equal(web.clients.size, 4);
+
+      const first = browser.tab();
+      assert.equal((await first.post('/api/rpc/get-serial-ports', { args: [] })).status, 200);
+      assert.equal(web.clients.has(`web:${gone[1].clientId}`), false, 'the tab that left first went first');
+      assert.equal(web.clients.has(`web:${gone[0].clientId}`), true);
+      await first.openEvents();
+
+      const second = browser.tab();
+      assert.equal((await second.post('/api/rpc/get-serial-ports', { args: [] })).status, 200);
+      assert.equal(web.clients.has(`web:${gone[0].clientId}`), false);
+      await second.openEvents();
+      await waitFor(() => !s.sim.serialManager.isOpen(PORT_A)); // and what the departed tabs held open was let go
+
+      const third = browser.tab();                 // now every place belongs to a connected tab
+      assert.equal((await third.post('/api/rpc/get-serial-ports', { args: [] })).status, 503);
+      assert.equal(web.clients.size, 4);
+      first.closeEvents(); second.closeEvents();
+    } finally {
+      for (const tab of [...stay, ...gone]) tab.closeEvents();
+    }
   });
 
   it('limits the size of a request', async () => {

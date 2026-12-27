@@ -3,7 +3,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  normalizeAddress, isPrivateAddress, isLoopbackAddress, parseHostHeader, isAllowedHost, isSameOriginRequest, listAccessAddresses,
+  normalizeAddress, isPrivateAddress, throttleKey, parseHostHeader, isAllowedHost, isSameOriginRequest, listAccessAddresses,
 } = require('../lib/remote-access/net-policy');
 
 describe('isPrivateAddress', () => {
@@ -23,8 +23,23 @@ describe('isPrivateAddress', () => {
   it('normalizes mapped and zoned forms', () => {
     assert.equal(normalizeAddress('::ffff:192.168.1.5'), '192.168.1.5');
     assert.equal(normalizeAddress('FE80::1%en0'), 'fe80::1');
-    assert.equal(isLoopbackAddress('::ffff:127.0.0.1'), true);
-    assert.equal(isLoopbackAddress('192.168.1.1'), false);
+  });
+});
+
+describe('throttleKey', () => {
+  it('counts an IPv4 address as itself', () => {
+    assert.equal(throttleKey('192.168.1.5'), '192.168.1.5');
+    assert.equal(throttleKey('::ffff:10.0.0.7'), '10.0.0.7');
+    assert.notEqual(throttleKey('192.168.1.5'), throttleKey('192.168.1.6'));
+  });
+
+  it('counts every IPv6 address in one /64 as the same caller, however it is written', () => {
+    const same = ['2001:db8:1:2::1', '2001:db8:1:2:aaaa:bbbb:cccc:dddd', '2001:0db8:0001:0002:ffff:ffff:ffff:ffff', '2001:db8:1:2::192.0.2.1'];
+    assert.equal(new Set(same.map(throttleKey)).size, 1);
+    assert.notEqual(throttleKey('2001:db8:1:2::1'), throttleKey('2001:db8:1:3::1'));
+    assert.equal(throttleKey('fe80::1%eth0'), throttleKey('fe80::dead:beef'));
+    assert.notEqual(throttleKey('fe80::1'), throttleKey('fd00::1'));
+    assert.notEqual(throttleKey('::1'), throttleKey('2001:db8::1'));
   });
 });
 

@@ -57,7 +57,7 @@ before(() => { loadRenderer(); });
 beforeEach(() => {
   build();
   wireDocument();
-  ctl = makeControlStub({ uiSettings: { headerConnection: false }, tabSettings: { control: true, firmware: true, terminal: false, deembed: true, siteview: true } });
+  ctl = makeControlStub({ uiSettings: { headerConnection: false }, tabSettings: { control: true, firmware: true, deembed: true, siteview: true } });
 });
 afterEach(() => {
   const d = globalThis.document;
@@ -161,7 +161,7 @@ describe('keyboard navigation', () => {
 
 describe('ensureActiveTab', () => {
   it('activates the first enabled tab when control is disabled', () => {
-    ctl.tabSettings = { control: false, firmware: true, terminal: false, deembed: true, siteview: true };
+    ctl.tabSettings = { control: false, firmware: true, deembed: true, siteview: true };
     ctl.configureTabVisibility();
     ctl.ensureActiveTab();
     assert.ok(buttons.firmware.classList.contains('active'));

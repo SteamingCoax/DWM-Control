@@ -33,11 +33,10 @@ class DWMControl {
         
         // Tab Configuration - Set to false to hide tabs
         // To enable/disable tabs, change these values and restart the app
-        // Example: To hide the terminal tab, set terminal: false
+        // Example: To hide the De-Embed tab, set deembed: false
         this.tabSettings = {
             control: true,    // Control panel tab
             firmware: true,   // Firmware Upload tab
-            terminal: false,  // Serial Terminal tab  
             deembed: true,    // De-Embed tab
             siteview: true    // Site View schematic builder tab
         };
