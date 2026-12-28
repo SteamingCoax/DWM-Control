@@ -137,9 +137,10 @@ describe('as a process', () => {
     const session = (await browser.get('/api/session')).json;
     assert.deepEqual(session.permissions, { meterSettings: true, meterRestart: false, firmware: true, files: false, rawCommands: false });
     assert.equal(session.version, require('../package.json').version);
-    // No meters are attached here. (On a machine without udev the scan itself fails, as it does in the desktop app.)
+    // Only meters are listed: none in CI, the real ones on a bench that has some plugged in.
+    // (On a machine without udev the scan itself fails, as it does in the desktop app.)
     const scan = await browser.rpc('get-serial-ports');
-    if (scan.success) assert.deepEqual(scan.ports, [], 'no other serial devices are shown');
+    if (scan.success) assert.deepEqual(scan.ports.filter((p) => String(p.vendorId).toLowerCase() !== '0483'), [], 'no other serial devices are shown');
     else assert.equal(typeof scan.error, 'string');
     assert.equal((await browser.get('/')).status, 200);
 
