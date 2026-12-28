@@ -438,6 +438,7 @@
             this._hostFixActive();
             this.refreshMeterBoard?.();
         }
+        this._hostSyncSetting();
         if (was === 'host') this.appendOutput?.('The host computer stopped polling; this window polls the meters itself.');
         if (was !== 'local') this.scanAndSyncMeters?.({ allowAutoConnect: true });
     };
@@ -446,6 +447,7 @@
         const res = await api().metersSubscribe({ historyMs: BACKFILL_MS });
         if (res && res.success && res.enabled) await this._hostEnter(res);
         else this._hostLeave();
+        this._hostSyncSetting();
         return this._hostActive();
     };
 
@@ -454,7 +456,6 @@
         if (event.type === 'enabled') {
             if (event.enabled) this._hostSubscribe().catch(error => this.appendOutput?.(`Could not follow the host: ${error.message}`));
             else this._hostLeave();
-            this._hostSyncSetting?.(event.enabled === true);
             return;
         }
         if (!this._hostActive()) return;
@@ -512,9 +513,25 @@
         return true;
     };
 
-    P._hostSyncSetting = function(enabled) {
+    // The Settings dialog is drawn before the host has answered, so its switch is
+    // brought up to date here whenever the answer changes.
+    P._hostSettingHelp = function() {
+        if (this.hostIsThisComputer === true) {
+            return 'This computer reads each meter once and every window or browser watches, so more viewers do not add traffic to a meter. Off by default while it is being tested.';
+        }
+        return `Set on the host computer. It is ${this._hostActive() ? 'on' : 'off'}.`;
+    };
+
+    P._hostSyncSetting = function() {
         const box = document.getElementById('control-host-polling');
-        if (box) box.checked = enabled;
+        if (box) {
+            box.checked = this._hostActive();
+            box.disabled = this.hostIsThisComputer !== true;
+        }
+        const help = document.getElementById('control-host-polling-help');
+        if (help) help.textContent = this._hostSettingHelp();
+        const rate = document.getElementById('global-timing-ms');
+        if (rate && document.activeElement !== rate) rate.value = String(this._getGlobalTimingMs());
     };
 
     // ─── Wrap the entry points that would otherwise reach for a serial port ───

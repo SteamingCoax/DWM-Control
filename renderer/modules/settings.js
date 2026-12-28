@@ -172,9 +172,7 @@
     // Who polls is the host computer's choice; a browser is shown it and cannot change it.
     const hostPollingOn = this.hostPollingMode === 'host' || (this.hostPollingMode !== 'local' && this.config?.hostPolling === true);
     const hostPollingMine = this.hostIsThisComputer === true;
-    const hostPollingHelp = hostPollingMine
-      ? 'This computer reads each meter once and every window or browser watches, so more viewers do not add traffic to a meter. Off by default while it is being tested.'
-      : `Set on the host computer. It is ${hostPollingOn ? 'on' : 'off'}.`;
+    const hostPollingHelp = typeof this._hostSettingHelp === 'function' ? this._hostSettingHelp() : '';
     return `<div class="sv-props-section">
                         <div class="sv-props-title">Meters</div>
                         <div class="sv-props-field">
