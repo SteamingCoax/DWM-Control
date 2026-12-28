@@ -92,7 +92,7 @@ describe('viewer interface: the desktop window', () => {
   it('asks for changes by name', async () => {
     assert.deepEqual(await viewer.call('meter-set-config', { key: KEY_A, name: 'range', value: 2 }), { success: true, value: '2' });
     assert.equal(s.meters[0].cfg.range, '2');
-    await waitFor(() => viewer.of('meter').some((e) => e.payload.meter.key === KEY_A && e.payload.meter.range.label === '4x'), 1500, 'the new range');
+    await waitFor(() => viewer.of('meter').some((e) => e.payload.meter.key === KEY_A && e.payload.meter.range && e.payload.meter.range.label === '4x'), 1500, 'the new range');
     assert.deepEqual(await viewer.call('meter-rename', { key: KEY_A, name: 'tower' }), { success: true, name: 'tower' });
     assert.deepEqual(await viewer.call('meter-save', { key: KEY_A }), { success: true });
     assert.equal((await viewer.call('meter-refresh', { key: KEY_A })).meter.name, 'tower');
@@ -220,9 +220,10 @@ describe('viewer interface: a browser on the network', () => {
     const browser = await TestBrowser.signIn(s.origin, s.password);
     await browser.openEvents();
     await browser.rpc('meters-subscribe');
-    assert.equal(s.core.viewers.has(browser.clientId), true);
-    await s.core.detachClient(browser.clientId);
-    assert.equal(s.core.viewers.has(browser.clientId), false);
+    const id = `web:${browser.clientId}`;
+    assert.equal(s.core.viewers.has(id), true);
+    await s.service.server._removeClient(id);
+    assert.equal(s.core.viewers.has(id), false);
     browser.closeEvents();
   });
 
