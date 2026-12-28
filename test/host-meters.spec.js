@@ -220,6 +220,32 @@ describe('the host computer\'s own window', () => {
     assert.ok(seen.status.some((s) => s.key === KEY_A && /20ms polling active/.test(s.text)));
   });
 
+  it('says so when the host loses a meter and is reconnecting, and again when it is back', async () => {
+    connectWindow();
+    const { ctl, seen } = makeWindow();
+    await ctl.setupHostPolling();
+    await bothLive(ctl);
+    const view = ctl.meterRegistry.get(KEY_A).hostView;
+    seen.announce.length = 0;
+    seen.status.length = 0;
+
+    ctl._hostApplyView({ ...view, state: 'connecting' });
+    assert.equal(ctl.meterRegistry.get(KEY_A).connectionState, 'available');
+    assert.equal(seen.announce.filter((text) => /is not responding\. Reconnecting\./.test(text)).length, 1);
+    assert.ok(seen.status.some((s) => s.key === KEY_A && /host computer is reconnecting/.test(s.text) && s.tone === 'warning'));
+    ctl._hostApplyView({ ...view, state: 'available' });
+    assert.equal(seen.announce.filter((text) => /is not responding/.test(text)).length, 1, 'said once, not at every step');
+
+    ctl._hostApplyView({ ...view, state: 'connected' });
+    assert.equal(ctl.meterRegistry.get(KEY_A).connectionState, 'connected');
+    assert.ok(seen.announce.some((text) => /^Connected to /.test(text)));
+    // A meter the user disconnected, or one handed over for a firmware update, is not "not responding".
+    seen.announce.length = 0;
+    ctl._hostApplyView({ ...view, state: 'released' });
+    ctl._hostApplyView({ ...view, state: 'connecting' });
+    assert.equal(seen.announce.some((text) => /is not responding/.test(text)), false);
+  });
+
   it('keeps receiving readings with no timer of its own', async () => {
     const record = ctl.meterRegistry.get(KEY_A);
     const from = record.state.history.length;

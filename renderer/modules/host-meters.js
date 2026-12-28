@@ -339,6 +339,13 @@
             this.resetMeterReadings?.(key);
             this.appendOutput?.(`Disconnected from ${record.portPath}`);
             this.announce?.(`Disconnected from ${record.friendlyName || 'DWM V2'}`);
+        } else if (target === 'available' && was === 'connected') {
+            // The host lost the meter and is trying again by itself. Say so, as the window's
+            // own watchdog used to: silence here would leave a screen reader user guessing.
+            const name = record.friendlyName || 'DWM V2';
+            this.setMeterStatus?.(key, 'Not responding. The host computer is reconnecting.', 'warning');
+            this.appendOutput?.(`${name} at ${record.portPath} stopped responding; the host computer is reconnecting.`);
+            this.announce?.(`${name} is not responding. Reconnecting.`, { assertive: true });
         } else if (target === 'not-configured') {
             this.appendOutput?.(`Device at ${record.portPath} did not respond to API probe — not configured for API.`);
             this.announce?.(`${record.friendlyName || 'DWM V2'} is not configured for the API`, { assertive: true });
