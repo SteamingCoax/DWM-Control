@@ -32,6 +32,8 @@
     const DFU_MESSAGE = 'Updating firmware from the card is not available yet while the host polls meters. Turn off "Let this computer poll the meters" in Settings to update.';
 
     const api = () => window.electronAPI || {};
+    // A demo meter's name reads as words on its card, as the window's own demo meters do.
+    const shownName = (view) => (view.demo ? String(view.name || '').replace(/_/g, ' ') : (view.name || ''));
     const fixed = (value, digits) => (Number.isFinite(Number(value)) ? Number(value) : 0).toFixed(digits);
 
     function apiError(code, message) {
@@ -100,8 +102,8 @@
                 return ok({ met, value, ...info() });
             }
             case 'pwr.info': return ok(info());
-            case 'sys.id': return ok({ uid: v.uid || '', dname: v.name || '' });
-            case 'sys.nget': return ok({ dname: v.name || '' });
+            case 'sys.id': return ok({ uid: v.uid || '', dname: shownName(v) });
+            case 'sys.nget': return ok({ dname: shownName(v) });
             case 'sys.cmds': return ok({ cmds: (v.commands || []).join(',') });
             case 'sys.fw':
                 if (!v.firmware || !v.firmware.raw) throw apiError('ERR_NO_READING', 'The host has not read the firmware version yet');

@@ -438,6 +438,7 @@ describe('demo mode while the host polls', () => {
     await until(() => cards.every((r) => r.hostView.name), 'the demo meters\' names');
     assert.deepEqual(cards.map((r) => [r.key, r.friendlyName]), [['demo:steady', 'Demo Steady'], ['demo:voice', 'Demo Voice']]);
     assert.ok(cards.every((r) => r.isHosted && !r.isDemo), 'they are the host\'s, not this window\'s own');
+    assert.equal((await ctl.sendApiCommand('demo:steady', 'sys.id')).dname, 'Demo Steady', 'the name the card is given after connecting');
     assert.equal(ctl.config.demoMode, true);
     assert.equal(core.meters.demo, true);
     assert.equal(ctl.meterRegistry.size, 4);
