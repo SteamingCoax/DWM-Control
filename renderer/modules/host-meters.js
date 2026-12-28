@@ -18,6 +18,7 @@
 
     const POWER_METRICS = ['inst', 'avg', 'peak', 'max', 'min', 'dev'];
     const BACKFILL_MS = 5 * 60 * 1000;   // the longest history window a card offers
+    const UPDATE_HOLD_MS = 10 * 60 * 1000; // how long a finished update's card outlives the host's listing of it
     const FRESH_CHECK_MS = 5000;         // how often this window checks it is still hearing from the host
     const RESYNC_MS = 60000;             // ...and how long it goes without asking for the whole picture again
     const ANSWER_TIMEOUT_MS = 5000;      // how long start-up waits to hear who polls before polling itself
@@ -268,6 +269,7 @@
             if (layout !== 'dual') this._setMeterCardLayout(key, layout);
         }
         record.state.protocolVersion = view.protocolVersion === '1' ? '1' : '2';
+        record._hostConnectedAt = Date.now();
         record.protocolVersion = record.state.protocolVersion;
         if (Number.isFinite(this._hostRateMs)) record.state.pollIntervalMs = this._hostRateMs;
         record.state.consecutiveFailures = 0;
@@ -345,6 +347,16 @@
         this.updateMeterCardUI?.(key);
     };
 
+    // A card the host no longer lists is kept only for an update this window is running
+    // (or has just finished), so its progress and result stay on screen. A card that is
+    // merely shown as updating because someone else started one goes with the host's list.
+    P._hostHeldForUpdate = function(record) {
+        const fw = record?.state?.fwUpdate;
+        if (!fw || !fw.dfuSent) return false;
+        if (this._fwIsRunning?.(record)) return true;
+        return Boolean(fw.doneAt) && Date.now() - fw.doneAt < UPDATE_HOLD_MS;
+    };
+
     // The whole list: add what is new, drop what is gone.
     P._hostSyncMeters = function(list, history = {}) {
         const views = (Array.isArray(list) ? list : []).filter(v => v && typeof v.key === 'string');
@@ -353,7 +365,7 @@
 
         for (const [key, record] of [...this.meterRegistry]) {
             if (!record.isHosted || seen.has(key)) continue;
-            if (this.isMeterHeldForFirmwareUpdate?.(record)) continue;
+            if (this._hostHeldForUpdate(record)) continue;
             if (record.connectionState === 'connected') this.stopMeterMonitoring?.(key, true);
             this._hostCloseRawPort(record);
             this.meterRegistry.delete(key);
@@ -756,6 +768,54 @@
         this._hostFixActive();
         this.updateMeterCardUI?.(key);
         return undefined;
+    };
+
+    // "Enter DFU mode" by hand (for the Firmware tab). The window's own versions send the
+    // command without waiting and then close the port themselves; here the host does
+    // both, so its answer is waited for and a refusal is shown.
+    const hostedDfuByHand = (orig, toFirmwareTab) => async function(key) {
+        const record = this.meterRegistry.get(key);
+        if (!record?.isHosted) return orig.call(this, key);
+        const next = toFirmwareTab ? 'You will then be taken to the Firmware Upload tab.' : 'Switch to the Firmware tab to upload.';
+        if (!window.confirm(`Enter DFU mode on ${record.friendlyName || record.portPath}?\n\nThe device will reboot into firmware update mode. ${next}`)) return undefined;
+        const statusEl = document.getElementById(`meter-${this.meterSafeId(key)}-sys-status`);
+        // So the Firmware tab can tell when this meter is back after the upload.
+        this._dfuMeterIdentity = { key, serialNumber: record.serialNumber || null };
+        try {
+            await this.sendApiCommand(key, 'sys.dfu');
+            if (statusEl) statusEl.textContent = 'DFU command sent — device is rebooting into update mode.';
+            this.setMeterStatus(key, toFirmwareTab ? 'sys.dfu sent. Switching to Firmware tab…' : 'sys.dfu sent. Switch to the Firmware tab.', 'warning');
+            if (toFirmwareTab) document.querySelector('[data-tab="firmware"]')?.click();
+        } catch (error) {
+            this._dfuMeterIdentity = null;
+            if (statusEl) statusEl.textContent = `DFU failed: ${error.message}`;
+            this.setMeterStatus(key, `DFU failed: ${error.message}`, 'error');
+        }
+        return undefined;
+    };
+    P.systemDfu = hostedDfuByHand(P.systemDfu, false);
+    P.enterDfuForUpdate = hostedDfuByHand(P.enterDfuForUpdate, true);
+
+    // After an upload: which card is the meter that was flashed? The window's own way
+    // scans USB and connects; here the host does that, so this only watches the cards.
+    const origWaitReturn = P._fwWaitForMeterReturn;
+    P._fwWaitForMeterReturn = function(identity, ...rest) {
+        this._hostUpdateWaitFrom = Date.now();
+        return origWaitReturn.call(this, identity, ...rest);
+    };
+
+    const origFindReturned = P._fwFindReturnedMeter;
+    P._fwFindReturnedMeter = async function(identity = {}) {
+        if (!this._hostActive()) return origFindReturned.call(this, identity);
+        const same = (a, b) => Boolean(a && b) && String(a).toLowerCase() === String(b).toLowerCase();
+        const live = this._hostRecords().filter(r => r.connectionState === 'connected' && !r.isHostedDemo);
+        const known = live.find(r => (identity.key && r.key === identity.key) || same(identity.serialNumber, r.serialNumber));
+        if (known) return known;
+        // Not recognisable (no identity, or a new key on Linux): the meter that connected
+        // since the wait began, unless it is plainly a different one.
+        const since = this._hostUpdateWaitFrom || Infinity;
+        return live.find(r => (r._hostConnectedAt || 0) >= since
+            && !(identity.serialNumber && r.serialNumber && !same(identity.serialNumber, r.serialNumber))) || null;
     };
 
     const origTiming = P._applyGlobalTimingMs;

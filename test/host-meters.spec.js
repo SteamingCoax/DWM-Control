@@ -282,6 +282,38 @@ describe('host polling on: the host computer\'s own window', () => {
     assert.equal(await ctl._fwFindReturnedMeter({ key: KEY_A, serialNumber: record.serialNumber }), record);
   });
 
+  it('keeps the card of an update this window started when the host stops listing the meter, and drops a bystander\'s', async () => {
+    core.meters.opts.dfuGoneMs = 60;
+    const mine = ctl.meterRegistry.get(KEY_A);
+    mine.state.fwUpdate = { stage: 'entering-dfu', version: '9.9.9' };
+    await ctl._fwEnterDfu(KEY_A);
+    await core.meters.enterDfu(KEY_B); // started from somewhere else
+    await until(() => ctl.meterRegistry.get(KEY_B).connectionState === 'updating', 'the other card to show it');
+    sim.serialManager.unplug(A);
+    sim.serialManager.unplug(B);
+    await until(() => core.meters.list().length === 0, 'the host to stop listing both');
+    await until(() => !ctl.meterRegistry.has(KEY_B), 'the bystander\'s card to go');
+    assert.equal(ctl.meterRegistry.get(KEY_A), mine, 'this window\'s update keeps its card');
+  });
+
+  it('"Enter DFU mode" by hand waits for the host, remembers the meter, and finds it again afterwards', async () => {
+    globalThis.window.confirm = () => true;
+    const record = ctl.meterRegistry.get(KEY_A);
+    await ctl.enterDfuForUpdate(KEY_A);
+    assert.equal(core.meters.get(KEY_A).state, 'released');
+    assert.deepEqual(ctl._dfuMeterIdentity, { key: KEY_A, serialNumber: record.serialNumber });
+    assert.ok(seen.status.some((s) => s.key === KEY_A && /sys\.dfu sent/.test(s.text)));
+    await until(() => record.connectionState === 'updating', 'the card to show it');
+
+    // The Firmware tab's wait, with nothing known about which meter it was.
+    sim.serialManager.unplug(A);
+    await sleep(60);
+    const wait = ctl._fwWaitForMeterReturn({}, 3000, 20);
+    assert.equal(await ctl._fwFindReturnedMeter({}), null, 'the other, untouched meter is not mistaken for it');
+    sim.serialManager.replug(A);
+    assert.equal(await wait, record);
+  });
+
   it('the plain "enter update mode" command goes the same way', async () => {
     await ctl.sendApiCommand(KEY_A, 'sys.dfu');
     assert.equal(core.meters.get(KEY_A).state, 'released');
@@ -392,6 +424,10 @@ describe('host polling on: a browser on the network', () => {
     await assert.rejects(ctl.sendApiCommand(KEY_A, 'sys.rst'), { code: 'NOT_ALLOWED' });
     assert.equal(meters[0].cfg.bright, '7');
     await assert.rejects(ctl._fwEnterDfu(KEY_A), /updating firmware/i, 'a firmware update stops with the reason');
+    globalThis.window.confirm = () => true;
+    await ctl.systemDfu(KEY_A);
+    assert.ok(seen.status.some((s) => s.key === KEY_A && s.tone === 'error' && /DFU failed: .*updating firmware/i.test(s.text)), 'so does Enter DFU mode by hand');
+    assert.equal(ctl._dfuMeterIdentity, null);
     assert.equal(ctl.meterRegistry.get(KEY_A).connectionState, 'connected');
     assert.equal(meters[0].commands().includes('sys.dfu'), false);
 

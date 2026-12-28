@@ -664,6 +664,23 @@ describe('meter service: firmware update hand-over', () => {
     await connected();
   });
 
+  it('a meter that refuses update mode is polled again, with the refusal passed on', async () => {
+    const meter = setup();
+    const handle = meter.handle.bind(meter);
+    meter.handle = (line) => {
+      if (!/cmd=sys\.dfu/.test(line)) return handle(line);
+      handle(line);
+      return `proto=2 type=err status=error cmd=sys.dfu req=${/req=(\d+)/.exec(line)[1]} code=ERR_BUSY msg=busy`;
+    };
+    service.start();
+    await connected();
+    await assert.rejects(service.enterDfu(KEY_A), { code: 'ERR_BUSY' });
+    assert.notEqual(service.get(KEY_A).state, 'released');
+    const frames = meter.frames.length;
+    await connected();
+    await until(() => meter.frames.filter((f) => f.cmd === 'pwr.snap').length > 3 && meter.frames.length > frames + 5, 'polling to resume');
+  });
+
   it('a meter released by hand is not taken back by itself', async () => {
     setup([{ path: A }], { dfuReturnMs: 40 });
     service.start();
