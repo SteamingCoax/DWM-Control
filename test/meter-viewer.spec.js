@@ -43,7 +43,7 @@ describe('viewer interface: the desktop window', () => {
   it('is told the host is not polling until it is turned on', async () => {
     assert.equal(s.core.hostPolling, false);
     const reply = await viewer.call('meters-subscribe');
-    assert.deepEqual(reply, { success: true, enabled: false, rateMs: 20, meters: [], history: {} });
+    assert.deepEqual(reply, { success: true, enabled: false, rateMs: 20, demo: false, meters: [], history: {} });
     assert.deepEqual(await viewer.call('meter-save', { key: KEY_A }), { success: false, error: 'The host is not polling meters', code: 'NOT_RUNNING' });
     assert.equal(s.meters[0].frames.length, 0, 'nothing has touched the meter');
   });

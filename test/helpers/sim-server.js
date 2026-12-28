@@ -80,6 +80,7 @@ async function startSimServer(options = {}) {
     log: (m) => logs.push(m), serverOptions: options.serverOptions,
   });
   // hostPolling: this simulated host polls its meters itself and browsers watch.
+  if (options.hostDemo) core.setHostDemo(true);
   if (options.hostPolling) await core.setHostPolling(true);
   await service.init();
   if (!service.server) throw new Error(`sim server did not start: ${service.lastError}`);

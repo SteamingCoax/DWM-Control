@@ -32,6 +32,8 @@
     const DFU_MESSAGE = 'Updating firmware from the card is not available yet while the host polls meters. Turn off "Let this computer poll the meters" in Settings to update.';
 
     const api = () => window.electronAPI || {};
+    // A demo meter's name reads as words on its card, as the window's own demo meters do.
+    const shownName = (view) => (view.demo ? String(view.name || '').replace(/_/g, ' ') : (view.name || ''));
     const fixed = (value, digits) => (Number.isFinite(Number(value)) ? Number(value) : 0).toFixed(digits);
 
     function apiError(code, message) {
@@ -100,8 +102,8 @@
                 return ok({ met, value, ...info() });
             }
             case 'pwr.info': return ok(info());
-            case 'sys.id': return ok({ uid: v.uid || '', dname: v.name || '' });
-            case 'sys.nget': return ok({ dname: v.name || '' });
+            case 'sys.id': return ok({ uid: v.uid || '', dname: shownName(v) });
+            case 'sys.nget': return ok({ dname: shownName(v) });
             case 'sys.cmds': return ok({ cmds: (v.commands || []).join(',') });
             case 'sys.fw':
                 if (!v.firmware || !v.firmware.raw) throw apiError('ERR_NO_READING', 'The host has not read the firmware version yet');
@@ -284,6 +286,16 @@
         if (this.config?.globalAutoStartPolling !== false) this.startMeterMonitoring?.(key);
     };
 
+    P._hostNewRecord = function(view) {
+        const port = { path: view.portPath, serialNumber: view.serialNumber };
+        if (view.demo) port.friendlyName = String(view.name || 'Demo meter').replace(/_/g, ' ');
+        const record = this.upsertMeterRecord(view.key, port);
+        record.isHosted = true;
+        record.isHostedDemo = view.demo === true;
+        record.connectionState = 'available';
+        return record;
+    };
+
     // One meter as the host now describes it.
     P._hostApplyView = function(view, options = {}) {
         if (!view || typeof view.key !== 'string') return;
@@ -291,9 +303,7 @@
         let record = this.meterRegistry.get(key);
         if (record && !record.isHosted) return; // not ours to change
         if (!record) {
-            record = this.upsertMeterRecord(key, { path: view.portPath, serialNumber: view.serialNumber });
-            record.isHosted = true;
-            record.connectionState = 'available';
+            record = this._hostNewRecord(view);
             if (!options.deferBoard) this.refreshMeterBoard?.();
         }
 
@@ -303,6 +313,7 @@
         record.lastSeenAt = Date.now();
         if (view.serialNumber) record.serialNumber = view.serialNumber;
         if (view.uid) record.apiUid = view.uid;
+        if (view.demo && view.name) record.friendlyName = String(view.name).replace(/_/g, ' ');
         if (view.reading) record.hostReading = view.reading;
 
         const target = CARD_STATE[view.state] || 'available';
@@ -355,9 +366,7 @@
         // Cards first, then state: a card must exist before a meter can show as connected.
         for (const view of views) {
             if (this.meterRegistry.has(view.key)) continue;
-            const record = this.upsertMeterRecord(view.key, { path: view.portPath, serialNumber: view.serialNumber });
-            record.isHosted = true;
-            record.connectionState = 'available';
+            this._hostNewRecord(view);
             changed = true;
         }
         this._hostFixActive();
@@ -425,6 +434,9 @@
             if (record.connectionState === 'connected') this._hostCloseOwnPort(record.portPath);
             this.meterRegistry.delete(key);
         }
+        // Demo meters belong to the host in this mode; this window's own are put away.
+        this._demoStop?.();
+        this._hostDemo = snapshot.demo === true;
         this._hostApplyRate(snapshot.rateMs);
         this._hostSyncMeters(snapshot.meters, snapshot.history || {});
         this._hostSyncedAt = Date.now();
@@ -433,6 +445,11 @@
         // The host computer's own window carries its saved refresh rate across restarts.
         if (entering && this.hostIsThisComputer && Number.isFinite(saved) && saved >= 10 && saved <= 2000 && saved !== snapshot.rateMs) {
             try { await api().metersSetRate(saved); } catch (_) { /* keeps the host's rate */ }
+        }
+        // ...and its demo mode setting.
+        const wantDemo = this.config?.demoMode === true;
+        if (entering && this.hostIsThisComputer && wantDemo !== this._hostDemo && typeof api().metersSetDemo === 'function') {
+            try { await api().metersSetDemo(wantDemo); } catch (_) { /* stays as the host has it */ }
         }
     };
 
@@ -451,6 +468,9 @@
         }
         this.hostPollingMode = 'local';
         this._hostRateMs = undefined;
+        this._hostDemo = false;
+        // Back to this window's own demo meters, if it had them on.
+        if (this.config?.demoMode === true) this._demoStart?.();
         if (hosted.length) {
             this._hostFixActive();
             this.refreshMeterBoard?.();
@@ -490,6 +510,10 @@
             case 'meter': this._hostApplyView(event.meter); break;
             case 'reading': this._hostOnReading(event.key, event.reading); break;
             case 'rate': this._hostApplyRate(event.rateMs); break;
+            case 'demo':
+                this._hostDemo = event.demo === true;
+                this._hostSyncSetting();
+                break;
             default: break;
         }
     };
@@ -586,6 +610,12 @@
             box.checked = this._hostActive();
             box.disabled = this.hostIsThisComputer !== true;
         }
+        // Demo mode: the host's in this mode (only its own window changes it), this window's own otherwise.
+        const demoBox = document.getElementById('general-demo-mode');
+        if (demoBox) {
+            demoBox.checked = this._hostActive() ? this._hostDemo === true : this.config?.demoMode === true;
+            demoBox.disabled = this._hostActive() && this.hostIsThisComputer !== true;
+        }
         const help = document.getElementById('control-host-polling-help');
         if (help) help.textContent = this._hostSettingHelp();
         const rate = document.getElementById('global-timing-ms');
@@ -669,6 +699,10 @@
     const origRaw = P.sendRawMeterCommand;
     P.sendRawMeterCommand = async function(key) {
         const record = this.meterRegistry.get(key);
+        if (record?.isHostedDemo) {
+            this.setMeterStatus(key, 'Raw commands are not available on the host\'s demo meters.', 'warning');
+            return undefined;
+        }
         if (record?.isHosted && record.connectionState === 'connected' && !record._hostRawOpen) {
             const opened = await api().openSerialPort(record.portPath, 115200);
             if (!opened || !opened.success) {
@@ -678,6 +712,35 @@
             record._hostRawOpen = true;
         }
         return origRaw.call(this, key);
+    };
+
+    // Demo mode: while the host polls, the demo meters are the host's, for every viewer.
+    const origSetupDemo = P.setupDemoMode;
+    P.setupDemoMode = function() {
+        if (this.hostPollingMode === 'pending' || this.hostPollingMode === 'host') return undefined; // decided once the host has answered
+        return origSetupDemo.call(this);
+    };
+
+    const origSetDemo = P.setDemoMode;
+    P.setDemoMode = function(on) {
+        if (!this._hostActive()) return origSetDemo.call(this, on);
+        const want = on === true;
+        if (this.hostIsThisComputer !== true || typeof api().metersSetDemo !== 'function') {
+            this.appendOutput?.('Demo mode is set on the host computer while it polls the meters.');
+            this._hostSyncSetting();
+            return false;
+        }
+        if (!this.config) this.config = {};
+        this.config.demoMode = want;
+        this.saveConfig?.();
+        Promise.resolve()
+            .then(() => api().metersSetDemo(want))
+            .then(res => {
+                if (res && res.success) this.announce?.(want ? 'Demo mode on' : 'Demo mode off');
+                else this.appendOutput?.(res?.error || 'Could not change demo mode.');
+            })
+            .catch(error => this.appendOutput?.(`Could not change demo mode: ${error.message}`));
+        return true;
     };
 
     const origTiming = P._applyGlobalTimingMs;

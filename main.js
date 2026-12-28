@@ -311,6 +311,14 @@ ipcMain.handle('meters-set-enabled', async (_event, on) => {
   }
 });
 
+ipcMain.handle('meters-set-demo', async (_event, on) => {
+  try {
+    return { success: true, demo: getCore().setHostDemo(on === true) };
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
+});
+
 // Channels the window shares with network clients; lib/core/app-core.js implements them.
 const SHARED_CHANNELS = [
   'check-winusb-driver', 'get-dfu-devices', 'upload-firmware', 'get-file-stats',

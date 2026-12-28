@@ -305,6 +305,24 @@ describe(`[${BROWSER}] when the host polls the meters itself`, () => {
     assertHealthy(p);
   });
 
+  it('shows the host\'s demo meters beside the real ones, with the switch out of a browser\'s reach', async () => {
+    await start({ hostPolling: true, hostDemo: true });
+    const p = await page();
+    await signIn(p, server);
+    await waitForMeters(p, ['forward', 'reflected', 'Demo Steady', 'Demo Voice']);
+    assert.match(await p.locator('#meter-demo-steady-gauge-sr-L').innerText(), /^AVG [\d.]+ watts of 100 watts full scale$/);
+    await p.evaluate(() => window.dwm.openSettings('general'));
+    const box = p.locator('#general-demo-mode');
+    await box.waitFor({ state: 'visible' });
+    assert.equal(await box.isChecked(), true);
+    assert.equal(await box.isDisabled(), true);
+    await p.keyboard.press('Escape');
+    await server.core.setHostDemo(false);
+    await p.locator('#meter-card-demo-steady').waitFor({ state: 'detached', timeout: 10000 });
+    await p.locator('.meter-card-name', { hasText: 'forward' }).first().waitFor({ state: 'visible' });
+    assertHealthy(p);
+  });
+
   it('carries on when the host goes back to letting each viewer poll', async () => {
     await start({ hostPolling: true });
     const p = await page();
