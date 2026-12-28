@@ -565,7 +565,7 @@
         const isConnected = record.connectionState === 'connected';
         const connState = record.connectionState || 'available';
         const badgeClass = connState === 'connected' ? 'connected' : (connState === 'disconnected' ? 'disconnected' : (connState === 'not-configured' ? 'not-configured' : 'available'));
-        const badgeText  = connState === 'connected' ? 'Connected' : (connState === 'disconnected' ? 'Disconnected' : (connState === 'not-configured' ? 'Not Configured' : 'Available'));
+        const badgeText  = connState === 'connected' ? 'Connected' : (connState === 'disconnected' ? 'Disconnected' : (connState === 'not-configured' ? 'Not Configured' : (connState === 'updating' ? 'Updating…' : 'Available')));
         const portLabel = record.portPath || '-';
         const nameLabel = record.friendlyName || 'DWM V2';
         const uidLabel = record.apiUid || record.fallbackUid || '-';
@@ -608,7 +608,7 @@
       <span class="meter-card-name meter-name-editable" id="meter-${sid}-header-name" title="Click to rename">${nameLabel}</span>
     </div>
     <div class="meter-card-header-right">
-      <button id="meter-${sid}-connect-btn" class="btn btn-small meter-connect-btn meter-connect-btn-${connState}" data-meter-action="${isConnected ? 'disconnect' : 'connect'}">${badgeText}</button>
+      <button id="meter-${sid}-connect-btn" class="btn btn-small meter-connect-btn meter-connect-btn-${connState}" data-meter-action="${isConnected ? 'disconnect' : 'connect'}"${connState === 'updating' ? ' disabled' : ''}>${badgeText}</button>
       <button id="meter-${sid}-fw-btn" class="btn btn-secondary btn-small meter-fw-btn" data-meter-action="check-updates" ${!isConnected ? 'disabled' : ''}>Check Updates</button>
       <button class="btn btn-secondary btn-small" data-meter-action="identify-meter" ${!isConnected ? 'disabled' : ''}>Identify</button>
       <button class="btn btn-secondary btn-small meter-settings-btn" data-meter-action="toggle-cfg" title="Meter configuration" aria-label="Meter configuration" aria-expanded="false">Config</button>

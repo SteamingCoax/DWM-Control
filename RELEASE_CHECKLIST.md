@@ -90,6 +90,8 @@ signed in over the network. There is no switch: this is the only way meters are 
 - [ ] A raw command from a card's details shows its reply while readings continue; from the
       browser it is refused unless "Send raw commands" is on.
 - [ ] Restart a meter from its card: it returns to live readings by itself, history kept.
+- [ ] With another program holding a meter's port, its card says "In use by another
+      program."; close that program and the card connects by itself.
 - [ ] Headless (`dwm-control-server run`): a browser shows live meters. Stop and start the
       server with the page open: the page recovers (after signing in again if asked).
 - [ ] Update from a version that had the switch turned off: the app reads the meters anyway.
@@ -135,7 +137,8 @@ step, the three Linux architectures, and the update path itself.
       for x64 and arm64, the Windows Setup EXE, Linux AppImage and deb for x64,
       arm64 and armv7l, and every `latest*.yml`.
 - [ ] The GitHub release is flagged as a pre-release and is not marked "Latest".
-- [ ] Install beta.N on the Mac, Windows and Linux test machines. On each, run the
+- [ ] Install beta.N on the Mac, Windows and Linux test machines (`docs/beta-test-sheet.md`
+      is the sheet to hand a tester on Windows or Linux). On each, run the
       Tier 3 boxes that apply (at minimum: launch, connect, bundled dfu-util path,
       one flash on Windows to exercise the WinUSB driver step).
 - [ ] Linux deb: after `sudo apt install ./DWM-Control-*.deb`, "DWM Control" is in
