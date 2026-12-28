@@ -1,0 +1,403 @@
+'use strict';
+// lib/core/meter-service.js: the Meter Host's own poller, against simulated meters.
+const { describe, it, afterEach } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const dwmCore = require('dwm-core');
+const { SerialHub } = require('../lib/core/serial-hub');
+const { MeterService, buildMeterKey } = require('../lib/core/meter-service');
+const { SimMeter, SimSerialManager } = require('./helpers/sim-meter');
+
+const A = '/dev/ttyACM0';
+const B = '/dev/ttyACM1';
+const KEY_A = `port:${A}`;
+const KEY_B = `port:${B}`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function until(check, what, timeoutMs = 3000) {
+  const started = Date.now();
+  for (;;) {
+    const value = check();
+    if (value) return value;
+    if (Date.now() - started > timeoutMs) assert.fail(`timed out waiting for ${what}`);
+    await sleep(5);
+  }
+}
+
+let service;
+let hub;
+let manager;
+let meters;
+
+function setup(meterOptions = [{ path: A }], serviceOptions = {}) {
+  meters = meterOptions.map((options) => new SimMeter(options));
+  manager = new SimSerialManager(meters);
+  hub = new SerialHub({
+    serialManager: manager,
+    listPorts: async () => manager.listPorts(),
+    isMeterPort: dwmCore.isDwmPort,
+    frameGapMs: 1,
+    replyWaitMs: 80,
+    listCacheMs: 0,
+  });
+  service = new MeterService({
+    hub, dwmCore, scanMs: 20, rateMs: 10, pacingMs: 0, timeoutMs: 120, probeTimeoutMs: 120, ...serviceOptions,
+  });
+  return meters[0];
+}
+
+const connected = (key = KEY_A) => until(() => {
+  const view = service.get(key);
+  return view && view.state === 'connected' && view.reading && view.name ? view : null;
+}, `${key} to connect and read`);
+
+afterEach(async () => {
+  if (service) await service.stop();
+  if (hub) await hub.dispose();
+  service = null;
+  hub = null;
+});
+
+describe('meter service: finding and connecting', () => {
+  it('needs nothing from Electron', () => {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'core', 'meter-service.js'), 'utf8');
+    assert.deepEqual([...source.matchAll(/require\('([^']+)'\)/g)].map((m) => m[1]), ['events']);
+  });
+
+  it('keys a meter the way the desktop window does', () => {
+    assert.equal(buildMeterKey({ path: '/dev/cu.usbmodem3975356A30331' }), 'usbmodem:3975356A30331');
+    assert.equal(buildMeterKey({ path: 'COM7', pnpId: 'USB\\VID_0483&PID_A59C\\3975356A3033' }), 'usbserial:3975356A3033');
+    assert.equal(buildMeterKey({ path: 'COM7', pnpId: 'USB\\VID_0483&PID_A59C\\6&1', serialNumber: '3975356A3033' }), 'port:COM7');
+    assert.equal(buildMeterKey({ path: A, pnpId: 'usb-STMicroelectronics_DWM_V2_ComPort_39-if00' }), KEY_A);
+  });
+
+  it('connects with nobody watching, reads the meter\'s facts and starts polling', async () => {
+    const meter = setup([{ path: A, name: 'bench', watts: 20 }]);
+    service.start();
+    await connected();
+    await until(() => service.get(KEY_A).averagingS === 1 && service.get(KEY_A).brightness === 7, 'settings to be read');
+    const view = service.get(KEY_A);
+    assert.equal(view.name, 'bench');
+    assert.equal(view.uid, meter.uid);
+    assert.equal(view.portPath, A);
+    assert.deepEqual(view.element, { elem: 1, etype: '30ua', eval: 100 });
+    assert.equal(view.range.label, '2x');
+    assert.equal(view.maxPowerW, 200);
+    assert.equal(view.elementProfiles.length, 8);
+    assert.ok(service.get(KEY_A).commands.includes('pwr.snap'));
+    assert.equal(view.reading.inst, 20);
+    assert.equal(view.reading.peak, 24);
+    assert.ok(Number.isFinite(view.reading.t));
+  });
+
+  it('polls with pwr.snap only once the first reads are done', async () => {
+    const meter = setup();
+    service.start();
+    await connected();
+    await until(() => service.get(KEY_A).averagingS !== null, 'first reads');
+    await sleep(30);
+    const from = meter.frames.length;
+    await sleep(120);
+    const later = meter.frames.slice(from).map((f) => f.cmd);
+    assert.ok(later.length >= 3, `kept polling (${later.length})`);
+    assert.deepEqual([...new Set(later)], ['pwr.snap']);
+  });
+
+  it('handles several meters, each with its own readings', async () => {
+    setup([{ path: A, name: 'one', watts: 5 }, { path: B, name: 'two', watts: 50 }]);
+    service.start();
+    const [a, b] = await Promise.all([connected(KEY_A), connected(KEY_B)]);
+    assert.equal(a.reading.inst, 5);
+    assert.equal(b.reading.inst, 50);
+    assert.deepEqual(service.list().map((m) => m.name).sort(), ['one', 'two']);
+  });
+
+  it('announces meters, facts and readings as events', async () => {
+    setup();
+    const seen = { meters: 0, meter: 0, reading: [] };
+    service.on('meters', (list) => { seen.meters += 1; seen.last = list; });
+    service.on('meter', () => { seen.meter += 1; });
+    service.on('reading', (event) => seen.reading.push(event));
+    service.start();
+    await connected();
+    await until(() => seen.reading.length >= 3, 'readings');
+    assert.ok(seen.meters >= 1);
+    assert.equal(seen.last[0].key, KEY_A);
+    assert.ok(seen.meter >= 2);
+    assert.equal(seen.reading[0].key, KEY_A);
+    assert.equal(seen.reading[0].reading.inst, 12.5);
+  });
+
+  it('leaves a meter that does not answer the API alone', async () => {
+    const meter = setup();
+    meter.silent = true;
+    service.start();
+    const view = await until(() => (service.get(KEY_A)?.state === 'not-configured' ? service.get(KEY_A) : null), 'not-configured');
+    assert.match(view.lastError, /API probe/);
+    const frames = meter.frames.length;
+    await sleep(120);
+    assert.equal(meter.frames.length, frames, 'no further traffic');
+    assert.equal(manager.isOpen(A), false);
+  });
+
+  it('remembers a proto=1 meter and keeps reading it', async () => {
+    const meter = setup();
+    const original = meter.handle.bind(meter);
+    meter.handle = (line) => {
+      if (line.startsWith('proto=2')) {
+        original(line);
+        const req = (line.match(/ req=(\d+)/) || [])[1];
+        return `proto=1 type=err status=error cmd=${line.match(/cmd=(\S+)/)[1]} req=${req} code=ERR_BAD_FRAME msg=bad_frame`;
+      }
+      return original(line).replace(/^proto=2/, 'proto=1');
+    };
+    service.start();
+    const view = await connected();
+    await until(() => service.get(KEY_A).protocolVersion === '1', 'proto 1');
+    assert.equal(view.reading.inst, 12.5);
+  });
+});
+
+describe('meter service: readings kept for viewers', () => {
+  it('keeps recent readings, oldest first, and drops old ones', async () => {
+    setup([{ path: A }], { historyKeepMs: 150 });
+    service.start();
+    await connected();
+    await sleep(350);
+    const history = service.history(KEY_A);
+    assert.ok(history.length >= 3);
+    for (let i = 1; i < history.length; i += 1) assert.ok(history[i].t >= history[i - 1].t);
+    assert.ok(history[history.length - 1].t - history[0].t <= 150);
+    assert.ok(service.history(KEY_A, 50).length < history.length);
+    assert.deepEqual(service.history('nope'), []);
+  });
+
+  it('never keeps more than the sample limit', async () => {
+    setup([{ path: A }], { historyMaxSamples: 5 });
+    service.start();
+    await connected();
+    await sleep(150);
+    assert.equal(service.history(KEY_A).length, 5);
+  });
+
+  it('hands a new viewer everything at once', async () => {
+    setup();
+    service.start();
+    await connected();
+    await sleep(60);
+    const snapshot = service.snapshot();
+    assert.equal(snapshot.running, true);
+    assert.equal(snapshot.rateMs, 10);
+    assert.equal(snapshot.meters.length, 1);
+    assert.ok(snapshot.history[KEY_A].length >= 2);
+    snapshot.meters[0].element.eval = 1;
+    assert.equal(service.get(KEY_A).element.eval, 100, 'viewers get copies');
+  });
+
+  it('changes how often it reads, within limits, for every meter', async () => {
+    const meter = setup([{ path: A }], { rateMs: 200 });
+    const rates = [];
+    service.on('rate', (ms) => rates.push(ms));
+    service.start();
+    await connected();
+    assert.equal(service.setRate(1), 10);
+    assert.equal(service.setRate(999999), 2000);
+    assert.equal(service.setRate(10), 10);
+    assert.equal(service.setRate('nonsense'), 100);
+    service.setRate(10);
+    assert.deepEqual(rates, [10, 2000, 10, 100, 10]);
+    const from = meter.frames.filter((f) => f.cmd === 'pwr.snap').length;
+    await sleep(150);
+    assert.ok(meter.frames.filter((f) => f.cmd === 'pwr.snap').length - from >= 4);
+  });
+});
+
+describe('meter service: meters coming and going', () => {
+  it('drops an unplugged meter and picks it up again when it returns', async () => {
+    setup();
+    const lists = [];
+    service.on('meters', (list) => lists.push(list.map((m) => m.key)));
+    service.start();
+    await connected();
+    manager.unplug(A);
+    await until(() => service.list().length === 0, 'the meter to go');
+    manager.replug(A);
+    const view = await connected();
+    assert.equal(view.state, 'connected');
+    assert.deepEqual(lists, [[KEY_A], [], [KEY_A]]);
+  });
+
+  it('reconnects a meter that rebooted without leaving USB', async () => {
+    setup();
+    service.start();
+    await connected();
+    const opens = manager.openCount.get(A);
+    manager.openPorts.delete(A);
+    manager.emit('close', { portPath: A });
+    await until(() => manager.openCount.get(A) > opens, 'a reopen');
+    await connected();
+    assert.equal(service.list().length, 1);
+  });
+
+  it('rebuilds the connection after a run of unanswered polls', async () => {
+    const meter = setup();
+    service.start();
+    await connected();
+    const opens = manager.openCount.get(A);
+    meter.silent = true;
+    await until(() => service.get(KEY_A).state !== 'connected', 'the service to notice', 4000);
+    meter.silent = false;
+    await until(() => manager.openCount.get(A) > opens && service.get(KEY_A).state === 'connected', 'a reconnect', 4000);
+  });
+
+  it('stops cleanly: ports closed, nothing listed, no more polling', async () => {
+    const meter = setup();
+    service.start();
+    await connected();
+    await service.stop();
+    assert.equal(manager.isOpen(A), false);
+    assert.deepEqual(service.list(), []);
+    assert.equal(hub.hasClient('meter-service'), false);
+    const frames = meter.frames.length;
+    await sleep(80);
+    assert.equal(meter.frames.length, frames);
+  });
+
+  it('shares the port with another hub client instead of taking it over', async () => {
+    const meter = setup();
+    const got = [];
+    hub.attachClient('window', { isLocal: true, send: (channel, payload) => got.push(payload.data) });
+    await hub.open('window', A, 115200);
+    service.start();
+    await connected();
+    assert.equal(manager.openCount.get(A), 1, 'opened once for both');
+    await hub.write('window', A, 'proto=2 type=cmd cmd=sys.fw req=7\r\n');
+    await until(() => got.some((text) => /cmd=sys\.fw req=7 /.test(text)), 'the window\'s own reply');
+    assert.ok(!got.some((text) => /cmd=pwr\.snap/.test(text)), 'the window is not sent the service\'s replies');
+    await service.stop();
+    assert.equal(manager.isOpen(A), true, 'the other client still holds it');
+    assert.ok(meter.frames.length > 0);
+  });
+});
+
+describe('meter service: what viewers may ask for', () => {
+  it('changes a setting on the meter and reports the new facts', async () => {
+    const meter = setup();
+    service.start();
+    await connected();
+    const changes = [];
+    service.on('meter', (view) => changes.push(view));
+    assert.equal(await service.setConfig(KEY_A, 'range', 2), '2');
+    assert.equal(meter.cfg.range, '2');
+    assert.equal(service.get(KEY_A).range.label, '4x');
+    assert.equal(service.get(KEY_A).maxPowerW, 400);
+    await service.setConfig(KEY_A, 'bright', 3);
+    assert.equal(service.get(KEY_A).brightness, 3);
+    await service.setConfig(KEY_A, 'avgw', 2.5);
+    assert.equal(service.get(KEY_A).averagingS, 2.5);
+    assert.ok(changes.length >= 3);
+  });
+
+  it('refuses a setting it does not know', async () => {
+    const meter = setup();
+    service.start();
+    await connected();
+    const before = meter.frames.length;
+    await assert.rejects(service.setConfig(KEY_A, 'secret', 1), { code: 'BAD_SETTING' });
+    assert.ok(!meter.frames.slice(before).some((f) => f.cmd === 'cfg.set'));
+  });
+
+  it('passes the meter\'s own error code through', async () => {
+    const meter = setup();
+    service.start();
+    await connected();
+    delete meter.cfg.bright;
+    await assert.rejects(service.setConfig(KEY_A, 'bright', 3), { code: 'ERR_BAD_ENUM' });
+  });
+
+  it('renames, saves and reads the firmware version', async () => {
+    const meter = setup();
+    service.start();
+    await connected();
+    assert.equal(await service.rename(KEY_A, 'tower 2'), 'tower_2');
+    assert.equal(meter.name, 'tower_2');
+    assert.equal(service.get(KEY_A).name, 'tower_2');
+    await service.save(KEY_A);
+    assert.ok(meter.commands().includes('sys.save'));
+    assert.equal(service.get(KEY_A).firmware, null);
+    await service.readFirmware(KEY_A);
+    assert.match(service.get(KEY_A).firmware.raw, /2\.6\.8/);
+  });
+
+  it('refresh reads everything again', async () => {
+    const meter = setup();
+    service.start();
+    await connected();
+    meter.name = 'renamed_elsewhere';
+    meter.cfg.bright = '2';
+    const view = await service.refresh(KEY_A);
+    assert.equal(view.name, 'renamed_elsewhere');
+    assert.equal(view.brightness, 2);
+    assert.match(view.firmware.raw, /2\.6\.8/);
+  });
+
+  it('restart sends the reset command', async () => {
+    const meter = setup();
+    service.start();
+    await connected();
+    await service.restart(KEY_A);
+    assert.ok(meter.commands().includes('sys.rst'));
+  });
+
+  it('identify blinks the display and puts the brightness back', async () => {
+    const meter = setup();
+    service.start();
+    await connected();
+    await service.identify(KEY_A, { sequence: [0, 8], stepMs: 5 });
+    const sets = meter.frames.filter((f) => f.cmd === 'cfg.set' && f.key === 'bright').map((f) => f.val);
+    assert.deepEqual(sets, ['0', '8', '7']);
+  });
+
+  it('disconnect stops the traffic until connect is asked for', async () => {
+    const meter = setup();
+    service.start();
+    await connected();
+    const view = await service.disconnect(KEY_A);
+    assert.equal(view.state, 'disconnected');
+    assert.equal(view.reading, null);
+    assert.equal(manager.isOpen(A), false);
+    const frames = meter.frames.length;
+    await sleep(100);
+    assert.equal(meter.frames.length, frames, 'the scan leaves it alone');
+    await assert.rejects(service.setConfig(KEY_A, 'bright', 1), { code: 'NOT_CONNECTED' });
+    await service.connect(KEY_A);
+    await connected();
+  });
+
+  it('release steps aside, keeps the meter listed while it is off USB, and reclaim takes it back', async () => {
+    const meter = setup();
+    service.start();
+    await connected();
+    await service.release(KEY_A);
+    assert.equal(manager.isOpen(A), false);
+    manager.unplug(A); // in DFU mode it is not a serial port
+    await sleep(80);
+    assert.equal(service.get(KEY_A).state, 'released');
+    manager.replug(A);
+    await sleep(80);
+    assert.equal(service.get(KEY_A).state, 'released');
+    const frames = meter.frames.length;
+    await service.reclaim(KEY_A);
+    await connected();
+    assert.ok(meter.frames.length > frames);
+  });
+
+  it('reports an unknown meter', async () => {
+    setup();
+    service.start();
+    await connected();
+    await assert.rejects(service.save('port:/dev/nope'), { code: 'NO_METER' });
+    assert.equal(service.get('port:/dev/nope'), null);
+  });
+});
