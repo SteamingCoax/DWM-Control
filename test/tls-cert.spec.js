@@ -155,9 +155,27 @@ describe('ensureCertificate', () => {
     assert.equal(renewed.generated, true);
     assert.notEqual(renewed.fingerprint256, first.fingerprint256);
     assert.ok(new Date(renewed.validTo) > new Date(first.validTo));
+    // A paired phone remembers the key, so a renewal must not change it.
+    assert.equal(renewed.renewed, true);
+    assert.equal(first.renewed, false);
+    assert.match(first.keyPin, /^[A-Za-z0-9_-]{43}$/);
+    assert.equal(renewed.keyPin, first.keyPin);
+    assert.equal(renewed.key, first.key);
+    assert.equal(new crypto.X509Certificate(renewed.cert).checkPrivateKey(crypto.createPrivateKey(first.key)), true);
 
     fs.writeFileSync(path.join(tmp, CERT_FILE), 'garbage');
-    assert.equal(ensureCertificate(tmp, { ...NAMES, now: soon }).generated, true);
+    const repaired = ensureCertificate(tmp, { ...NAMES, now: soon });
+    assert.equal(repaired.generated, true);
+    assert.equal(repaired.keyPin, first.keyPin, 'a damaged certificate is remade around the same key');
+
+    fs.writeFileSync(path.join(tmp, KEY_FILE), 'garbage');
+    const fresh = ensureCertificate(tmp, { ...NAMES, now: soon });
+    assert.equal(fresh.generated, true);
+    assert.equal(fresh.renewed, false);
+    assert.notEqual(fresh.keyPin, first.keyPin, 'only an unusable key is replaced');
+    const rsa = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' });
+    fs.writeFileSync(path.join(tmp, KEY_FILE), rsa);
+    assert.notEqual(ensureCertificate(tmp, { ...NAMES, now: soon }).key, rsa, 'a key of another kind is not kept');
 
     const stranger = generateCertificate(NAMES);
     fs.writeFileSync(path.join(tmp, KEY_FILE), stranger.keyPem);

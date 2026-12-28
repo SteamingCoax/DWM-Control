@@ -2298,6 +2298,7 @@
 /* Settings > Network */
 .network-host[hidden],
 .network-remote[hidden],
+.network-pairing[hidden],
 .network-addresses[hidden] {
     display: none !important;
 }
@@ -2331,6 +2332,22 @@
 .network-fingerprint {
     overflow-wrap: anywhere;
     user-select: text;
+}
+
+.network-pairing-qr {
+    width: 220px;
+    max-width: 100%;
+    margin: 6px 0 8px;
+    border: 1px solid var(--border-medium);
+    border-radius: 6px;
+    overflow: hidden;
+    line-height: 0;
+}
+
+.network-pairing-qr svg {
+    display: block;
+    width: 100%;
+    height: auto;
 }
 
 .network-inline {

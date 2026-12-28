@@ -151,7 +151,7 @@ describe('signing in', () => {
   it('accepts the right password and sets a locked-down cookie', async () => {
     const response = await attempt(s.password);
     assert.equal(response.status, 200);
-    assert.deepEqual(response.json, { ok: true });
+    assert.deepEqual(response.json, { ok: true, api: 1 });
     const cookie = response.headers['set-cookie'][0];
     assert.match(cookie, new RegExp(`^__Host-dwmcontrol_session_${s.port}=[A-Za-z0-9_-]{43};`));
     assert.match(cookie, /; HttpOnly/);
@@ -163,6 +163,8 @@ describe('signing in', () => {
     const session = await request(s.origin, '/api/session', { headers: { Cookie: cookieFrom(response) } });
     assert.equal(session.json.remote, true);
     assert.equal(session.json.hostName, 'sim-host');
+    assert.equal(session.json.api, 1, 'the API number a phone app checks');
+    assert.equal(response.json.api, 1, 'and it is in the answer to signing in');
   });
 
   it('rejects wrong and malformed attempts without a cookie', async () => {

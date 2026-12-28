@@ -52,6 +52,11 @@
                             <p class="settings-help" id="network-encrypt-help">On by default. This computer makes its own certificate, so a browser asks once whether to trust it. Check that the browser shows the fingerprint below before you continue.</p>
                             <p class="settings-help network-fingerprint" id="network-fingerprint"></p>
                         </div>
+                        <div class="sv-props-field network-pairing" id="network-pairing" hidden>
+                            <p class="sv-props-label" id="network-pairing-title">Pair the iPhone or iPad app</p>
+                            <div class="network-pairing-qr" id="network-pairing-qr" role="img" aria-label="Pairing code for the phone app"></div>
+                            <p class="settings-help" id="network-pairing-help">In the DWM Control app on the phone, choose to pair with a computer and point the camera at this code. It holds this computer's addresses and the fingerprint of its key, never the password. The app asks for the password once.</p>
+                        </div>
                         <div class="sv-props-field">
                             <label class="sv-props-label" for="network-port">Port</label>
                             <input type="number" id="network-port" class="sv-props-input" min="1024" max="65535" step="1" aria-describedby="network-port-help">
@@ -107,6 +112,27 @@
     if (!certificate || !certificate.fingerprint256) return 'The certificate is made the first time network access is turned on.';
     const whose = certificate.generated === false ? 'Your certificate' : 'This computer\'s certificate';
     return `${whose}, SHA-256 fingerprint: ${certificate.fingerprint256}`;
+  };
+
+  // The pairing code as a drawing: dark squares on white whatever the theme, with the
+  // four-module margin a camera needs. Attributes only, so it passes the page's CSP.
+  P._networkQrSvg = function(qr) {
+    const rows = Array.isArray(qr?.rows) ? qr.rows : [];
+    const size = rows.length;
+    if (!size || rows.some((row) => typeof row !== 'string' || row.length !== size || /[^01]/.test(row))) return '';
+    const quiet = 4;
+    let path = '';
+    rows.forEach((row, y) => {
+      for (let x = 0; x < size; x += 1) {
+        if (row[x] !== '1') continue;
+        let end = x;
+        while (end + 1 < size && row[end + 1] === '1') end += 1;
+        path += `M${x + quiet} ${y + quiet}h${end - x + 1}v1h-${end - x + 1}z`;
+        x = end;
+      }
+    });
+    const side = size + quiet * 2;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${side} ${side}" shape-rendering="crispEdges" aria-hidden="true" focusable="false"><rect width="${side}" height="${side}" fill="#ffffff"/><path d="${path}" fill="#000000"/></svg>`;
   };
 
   P._networkSessionsText = function(status) {
@@ -174,6 +200,17 @@
     if (fingerprint) {
       fingerprint.textContent = this._networkEncryptionText(state);
       fingerprint.classList.toggle('network-status--error', config.encrypt === false);
+    }
+
+    const pairing = $('network-pairing');
+    if (pairing) {
+      const svg = status.pairing ? this._networkQrSvg(status.pairing.qr) : '';
+      const drawing = $('network-pairing-qr');
+      if (drawing && drawing.dataset.code !== (svg ? status.pairing.code : '')) {
+        drawing.innerHTML = svg;
+        drawing.dataset.code = svg ? status.pairing.code : '';
+      }
+      pairing.hidden = !svg;
     }
 
     const port = $('network-port');

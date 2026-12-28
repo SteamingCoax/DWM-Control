@@ -17,7 +17,7 @@ An iPhone app cannot open a Meter's USB serial port: iOS offers no route for a p
 ## Consequences
 
 - The phone accepts the self-made certificate without a warning because it pins the one it learned at Pairing. If a Meter Host later presents a different one, the phone refuses to connect, does not send the password, and asks to be paired again.
-- Certificate renewal on the Meter Host must keep the same key. When this was decided it generated a new one each time, which would force every phone to pair again at each renewal.
+- Certificate renewal on the Meter Host must keep the same key. When this was decided it generated a new one each time, which would force every phone to pair again at each renewal. Since 1.5.0 a renewal keeps the key, and the QR code carries the fingerprint of the key and not of the certificate, so a renewed certificate is still recognised. Deleting the key file on the Meter Host makes a new key, and every phone must then pair again.
 - The password is typed once on the phone and kept in the iPhone Keychain. The QR code never carries it.
 - A phone remembers several Meter Hosts and connects to one at a time.
 - A phone is a Remote device like any browser: it is bound by the same Remote-control switches, and an action that is switched off is shown disabled with the reason.

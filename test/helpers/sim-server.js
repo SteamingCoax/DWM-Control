@@ -103,5 +103,7 @@ if (require.main === module) {
   const allowAll = !process.argv.includes('--view-only');
   startSimServer({ port: Number(process.env.PORT) || 8399, permissions: { allowAll }, bindAddress: process.env.BIND || '127.0.0.1' }).then((s) => {
     console.log(`Simulated DWM Control at ${s.origin}  (password: ${s.password}, ${allowAll ? 'full control' : 'view only'})`);
+    const pairing = s.service.getState().status.pairing;
+    if (pairing) console.log(`Pairing code for the phone app: ${pairing.code}`);
   }, (error) => { console.error(error); process.exit(1); });
 }
