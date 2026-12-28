@@ -298,6 +298,35 @@
         return record;
     };
 
+    // Why the host could not open a meter's port, kept while it tries again (its state goes
+    // 'connecting' and back at every try, with the reason blank in between). Without this a
+    // card whose port another program holds only says "Connect to this meter", and Connect fails.
+    const PORT_BUSY = /cannot lock port|resource temporarily unavailable|resource busy|access denied|EBUSY/i;
+    P._hostNoteOpenError = function(record, view) {
+        if (view.state === 'connecting') return false;
+        const message = view.state === 'available' && view.lastError ? String(view.lastError) : null;
+        if (message === (record.hostOpenError || null)) return false;
+        record.hostOpenError = message;
+        if (message) {
+            const name = record.friendlyName || 'DWM V2';
+            if (PORT_BUSY.test(message)) {
+                this.appendOutput?.(`${name} at ${view.portPath} is in use by another program; the host computer keeps trying.`);
+                this.announce?.(`${name} is in use by another program.`, { assertive: true });
+            } else {
+                this.appendOutput?.(`The host computer could not connect to ${name} at ${view.portPath}: ${message}`);
+            }
+        }
+        return true;
+    };
+
+    // The card's status line for that, or null when the host has no such trouble with the meter.
+    P._hostConnectProblem = function(record) {
+        const message = record && record.hostOpenError;
+        if (!message) return null;
+        if (PORT_BUSY.test(message)) return 'In use by another program. Close that program and the host computer connects by itself.';
+        return record.hostReconnecting ? null : `The host computer could not connect and keeps trying: ${message}`;
+    };
+
     // One meter as the host now describes it.
     P._hostApplyView = function(view, options = {}) {
         if (!view || typeof view.key !== 'string') return;
@@ -319,6 +348,7 @@
 
         const target = CARD_STATE[view.state] || 'available';
         const was = record.connectionState;
+        const problemChanged = this._hostNoteOpenError(record, view);
         if (target === 'connected') {
             if (was !== 'connected') {
                 this._hostConnected(record, view, options.history);
@@ -328,7 +358,10 @@
             if (factsKey(previous) !== factsKey(view)) this._hostRefreshFacts(key);
             return;
         }
-        if (was === target) return;
+        if (was === target) {
+            if (problemChanged) this.updateMeterCardUI?.(key);
+            return;
+        }
 
         if (was === 'connected') {
             this.stopMeterMonitoring?.(key, true);
