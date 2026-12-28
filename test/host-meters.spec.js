@@ -247,6 +247,33 @@ describe('the host computer\'s own window', () => {
     assert.equal(seen.announce.some((text) => /is not responding/.test(text)), false);
   });
 
+  it('says why when the host cannot open a meter another program holds, once, through its retries', async () => {
+    connectWindow();
+    const { ctl, seen } = makeWindow();
+    await ctl.setupHostPolling();
+    await bothLive(ctl);
+    const view = ctl.meterRegistry.get(KEY_A).hostView;
+    const record = ctl.meterRegistry.get(KEY_A);
+    const busy = 'Failed to open /dev/tty.usbmodem1: Error Resource temporarily unavailable Cannot lock port';
+    ctl._hostApplyView({ ...view, state: 'disconnected' });
+    seen.announce.length = 0;
+    seen.output.length = 0;
+
+    for (let i = 0; i < 3; i += 1) {
+      ctl._hostApplyView({ ...view, state: 'connecting', lastError: null });
+      ctl._hostApplyView({ ...view, state: 'available', lastError: busy });
+    }
+    assert.match(ctl._hostConnectProblem(record), /^In use by another program\./);
+    assert.equal(seen.announce.filter((text) => /in use by another program/.test(text)).length, 1);
+    assert.equal(seen.output.filter((text) => /in use by another program/.test(text)).length, 1);
+
+    ctl._hostApplyView({ ...view, state: 'available', lastError: 'Port closed unexpectedly' });
+    assert.match(ctl._hostConnectProblem(record), /could not connect and keeps trying: Port closed unexpectedly/);
+
+    ctl._hostApplyView({ ...view, state: 'connected', lastError: null });
+    assert.equal(ctl._hostConnectProblem(record), null, 'gone once the meter is connected');
+  });
+
   it('keeps receiving readings with no timer of its own', async () => {
     const record = ctl.meterRegistry.get(KEY_A);
     const from = record.state.history.length;

@@ -750,6 +750,8 @@
         } else if (!isConn) {
             if (record.connectionState === 'not-configured') {
                 this.setMeterStatus(key, 'Device is connected via USB but did not respond to the API. Enable API mode on the device, then click Not Configured to retry.', 'warning');
+            } else if (typeof this._hostConnectProblem === 'function' && this._hostConnectProblem(record)) {
+                this.setMeterStatus(key, this._hostConnectProblem(record), 'warning');
             } else if (record.hostReconnecting) {
                 this.setMeterStatus(key, 'Not responding. The host computer is reconnecting.', 'warning');
             } else {
