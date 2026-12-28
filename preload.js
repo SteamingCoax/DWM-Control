@@ -36,6 +36,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   meterSave: (key) => ipcRenderer.invoke('meter-save', { key }),
   meterIdentify: (key) => ipcRenderer.invoke('meter-identify', { key }),
   meterRestart: (key) => ipcRenderer.invoke('meter-restart', { key }),
+  meterEnterDfu: (key) => ipcRenderer.invoke('meter-enter-dfu', { key }),
   meterConnect: (key) => ipcRenderer.invoke('meter-connect', { key }),
   meterDisconnect: (key) => ipcRenderer.invoke('meter-disconnect', { key }),
   onMetersEvent: (callback) => {

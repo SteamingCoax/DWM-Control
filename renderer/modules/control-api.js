@@ -632,7 +632,7 @@
         fw.doneAt = undefined;
         fw.pct = 0;
 
-        if (record.isDemo) return this._fwRunDemo(key);
+        if (record.isDemo || record.isHostedDemo) return this._fwRunDemo(key);
 
         // Step 1: download
         if (!fw.hexPath) {

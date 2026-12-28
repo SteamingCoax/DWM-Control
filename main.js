@@ -329,7 +329,7 @@ const SHARED_CHANNELS = [
   'sv-log-get-dir', 'sv-log-open', 'sv-log-row', 'sv-log-close',
   'get-app-version',
   'meters-subscribe', 'meters-unsubscribe', 'meters-set-rate', 'meter-refresh', 'meter-set-config',
-  'meter-rename', 'meter-save', 'meter-identify', 'meter-restart', 'meter-connect', 'meter-disconnect',
+  'meter-rename', 'meter-save', 'meter-identify', 'meter-restart', 'meter-enter-dfu', 'meter-connect', 'meter-disconnect',
 ];
 for (const channel of SHARED_CHANNELS) {
   ipcMain.handle(channel, (_event, ...args) => getCore().invoke(channel, localContext, ...args));

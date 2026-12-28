@@ -613,3 +613,90 @@ describe('meter service: demo mode', () => {
     await demoLive();
   });
 });
+
+describe('meter service: firmware update hand-over', () => {
+  it('sends the meter into update mode, lets go of the port, and takes the meter back when it returns', async () => {
+    const meter = setup();
+    const states = [];
+    service.on('meter', (view) => { if (states[states.length - 1] !== view.state) states.push(view.state); });
+    service.start();
+    await connected();
+    states.length = 0;
+    const view = await service.enterDfu(KEY_A);
+    assert.equal(view.state, 'released');
+    assert.equal(meter.commands().filter((c) => c === 'sys.dfu').length, 1);
+    assert.equal(manager.isOpen(A), false, 'the port is free for the update');
+    const frames = meter.frames.length;
+
+    manager.unplug(A); // in update mode it is not a serial port
+    await sleep(100);
+    assert.equal(service.get(KEY_A).state, 'released', 'still listed, so its card stays');
+    assert.equal(meter.frames.length, frames, 'nothing is sent while it is away');
+
+    manager.replug(A); // flashed and restarted; nobody asks for it back
+    await connected();
+    assert.ok(meter.frames.length > frames);
+    assert.deepEqual(states.filter((st) => st !== 'connecting' && st !== 'available'), ['released', 'connected']);
+  });
+
+  it('carries on with a meter that never left for update mode', async () => {
+    const meter = setup([{ path: A }], { dfuReturnMs: 150 });
+    service.start();
+    await connected();
+    await service.enterDfu(KEY_A);
+    await sleep(60);
+    assert.equal(service.get(KEY_A).state, 'released');
+    const frames = meter.frames.length;
+    await connected();
+    await until(() => meter.frames.length > frames + 3, 'polling to resume');
+  });
+
+  it('drops a meter that left for update mode and did not come back, and finds it again if it does', async () => {
+    setup([{ path: A }], { dfuGoneMs: 120 });
+    service.start();
+    await connected();
+    await service.enterDfu(KEY_A);
+    manager.unplug(A);
+    await sleep(60);
+    assert.equal(service.get(KEY_A).state, 'released');
+    await until(() => service.get(KEY_A) === null, 'the absent meter to be dropped');
+    manager.replug(A);
+    await connected();
+  });
+
+  it('a meter that refuses update mode is polled again, with the refusal passed on', async () => {
+    const meter = setup();
+    const handle = meter.handle.bind(meter);
+    meter.handle = (line) => {
+      if (!/cmd=sys\.dfu/.test(line)) return handle(line);
+      handle(line);
+      return `proto=2 type=err status=error cmd=sys.dfu req=${/req=(\d+)/.exec(line)[1]} code=ERR_BUSY msg=busy`;
+    };
+    service.start();
+    await connected();
+    await assert.rejects(service.enterDfu(KEY_A), { code: 'ERR_BUSY' });
+    assert.notEqual(service.get(KEY_A).state, 'released');
+    const frames = meter.frames.length;
+    await connected();
+    await until(() => meter.frames.filter((f) => f.cmd === 'pwr.snap').length > 3 && meter.frames.length > frames + 5, 'polling to resume');
+  });
+
+  it('a meter released by hand is not taken back by itself', async () => {
+    setup([{ path: A }], { dfuReturnMs: 40 });
+    service.start();
+    await connected();
+    await service.enterDfu(KEY_A);
+    await service.release(KEY_A);
+    await sleep(150);
+    assert.equal(service.get(KEY_A).state, 'released');
+  });
+
+  it('needs a connected meter, and leaves a demo meter running', async () => {
+    setup([]);
+    service.setDemo(true);
+    service.start();
+    await until(() => service.get('demo:steady') && service.get('demo:steady').state === 'connected', 'the demo meter');
+    assert.equal((await service.enterDfu('demo:steady')).state, 'connected');
+    await assert.rejects(service.enterDfu('nope'), { code: 'NO_METER' });
+  });
+});

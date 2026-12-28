@@ -78,6 +78,7 @@ function connectWindow({ remote = false, permissions = null, clientId = remote ?
       ? async () => ({ success: false, hostOnly: true, error: 'host only' })
       : async (on) => ({ success: true, demo: core.setHostDemo(on === true) }),
     metersSubscribe: (opts) => invoke('meters-subscribe', opts),
+    meterEnterDfu: (key) => invoke('meter-enter-dfu', { key }),
     metersSetRate: (rateMs) => invoke('meters-set-rate', { rateMs }),
     meterRefresh: (key) => invoke('meter-refresh', { key }),
     meterSetConfig: (opts) => invoke('meter-set-config', opts),
@@ -257,9 +258,66 @@ describe('host polling on: the host computer\'s own window', () => {
     await assert.rejects(ctl.sendApiCommand(KEY_A, 'cfg.set', { key: 'bright', val: 3 }), { code: 'ERR_BAD_ENUM' });
   });
 
-  it('does not offer a firmware update from the card yet', async () => {
-    await assert.rejects(ctl.sendApiCommand(KEY_A, 'sys.dfu'), /not available yet while the host polls/);
-    assert.ok(!meters[0].commands().includes('sys.dfu'));
+  it('starts a firmware update from the card: the host sends the meter to update mode and steps aside', async () => {
+    const record = ctl.meterRegistry.get(KEY_A);
+    record.state.fwUpdate = { stage: 'entering-dfu', version: '9.9.9' };
+    await ctl._fwEnterDfu(KEY_A);
+    assert.equal(meters[0].commands().filter((c) => c === 'sys.dfu').length, 1);
+    assert.equal(sim.serialManager.isOpen(A), false, 'the port is free for the update');
+    assert.equal(record.connectionState, 'updating');
+    assert.equal(record.state.fwUpdate.dfuSent, true);
+    assert.equal(core.meters.get(KEY_A).state, 'released');
+    assert.equal(ctl.meterRegistry.get(KEY_B).connectionState, 'connected', 'the other meter carries on');
+
+    // Update mode, then flashed and restarted: the card comes back by itself.
+    sim.serialManager.unplug(A);
+    await sleep(100);
+    assert.equal(ctl.meterRegistry.get(KEY_A), record, 'its card stays while it is away');
+    assert.equal(record.connectionState, 'updating');
+    record.connectionState = 'available'; // what the card's update steps do once the upload is done
+    sim.serialManager.replug(A);
+    const found = await ctl._fwFindReturnedMeter({ key: KEY_A, serialNumber: record.serialNumber });
+    assert.equal(found, null, 'not back yet');
+    await until(() => record.connectionState === 'connected', 'the meter to return');
+    assert.equal(await ctl._fwFindReturnedMeter({ key: KEY_A, serialNumber: record.serialNumber }), record);
+  });
+
+  it('keeps the card of an update this window started when the host stops listing the meter, and drops a bystander\'s', async () => {
+    core.meters.opts.dfuGoneMs = 60;
+    const mine = ctl.meterRegistry.get(KEY_A);
+    mine.state.fwUpdate = { stage: 'entering-dfu', version: '9.9.9' };
+    await ctl._fwEnterDfu(KEY_A);
+    await core.meters.enterDfu(KEY_B); // started from somewhere else
+    await until(() => ctl.meterRegistry.get(KEY_B).connectionState === 'updating', 'the other card to show it');
+    sim.serialManager.unplug(A);
+    sim.serialManager.unplug(B);
+    await until(() => core.meters.list().length === 0, 'the host to stop listing both');
+    await until(() => !ctl.meterRegistry.has(KEY_B), 'the bystander\'s card to go');
+    assert.equal(ctl.meterRegistry.get(KEY_A), mine, 'this window\'s update keeps its card');
+  });
+
+  it('"Enter DFU mode" by hand waits for the host, remembers the meter, and finds it again afterwards', async () => {
+    globalThis.window.confirm = () => true;
+    const record = ctl.meterRegistry.get(KEY_A);
+    await ctl.enterDfuForUpdate(KEY_A);
+    assert.equal(core.meters.get(KEY_A).state, 'released');
+    assert.deepEqual(ctl._dfuMeterIdentity, { key: KEY_A, serialNumber: record.serialNumber });
+    assert.ok(seen.status.some((s) => s.key === KEY_A && /sys\.dfu sent/.test(s.text)));
+    await until(() => record.connectionState === 'updating', 'the card to show it');
+
+    // The Firmware tab's wait, with nothing known about which meter it was.
+    sim.serialManager.unplug(A);
+    await sleep(60);
+    const wait = ctl._fwWaitForMeterReturn({}, 3000, 20);
+    assert.equal(await ctl._fwFindReturnedMeter({}), null, 'the other, untouched meter is not mistaken for it');
+    sim.serialManager.replug(A);
+    assert.equal(await wait, record);
+  });
+
+  it('the plain "enter update mode" command goes the same way', async () => {
+    await ctl.sendApiCommand(KEY_A, 'sys.dfu');
+    assert.equal(core.meters.get(KEY_A).state, 'released');
+    await until(() => ctl.meterRegistry.get(KEY_A).connectionState === 'updating', 'the card to show it');
   });
 
   it('changes the refresh rate on the host, for everyone, and remembers it', async () => {
@@ -365,6 +423,13 @@ describe('host polling on: a browser on the network', () => {
     });
     await assert.rejects(ctl.sendApiCommand(KEY_A, 'sys.rst'), { code: 'NOT_ALLOWED' });
     assert.equal(meters[0].cfg.bright, '7');
+    await assert.rejects(ctl._fwEnterDfu(KEY_A), /updating firmware/i, 'a firmware update stops with the reason');
+    globalThis.window.confirm = () => true;
+    await ctl.systemDfu(KEY_A);
+    assert.ok(seen.status.some((s) => s.key === KEY_A && s.tone === 'error' && /DFU failed: .*updating firmware/i.test(s.text)), 'so does Enter DFU mode by hand');
+    assert.equal(ctl._dfuMeterIdentity, null);
+    assert.equal(ctl.meterRegistry.get(KEY_A).connectionState, 'connected');
+    assert.equal(meters[0].commands().includes('sys.dfu'), false);
 
     await ctl.disconnectMeter(KEY_A);
     assert.equal(ctl.meterRegistry.get(KEY_A).connectionState, 'connected');
@@ -523,9 +588,10 @@ describe('host polling: staying in step with the host', () => {
     await until(() => ctl.hostPollingMode === 'host', 'host mode');
     release();
     await bothLive(ctl);
-    await sleep(150);
-    assert.ok(opened >= 1, 'the late connect did open a port');
-    assert.equal(core.hub.isOpenFor('local', A), false);
+    await until(() => opened >= 1, 'the late connect to open its port');
+    await until(() => !core.hub.isOpenFor('local', A) && !core.hub.isOpenFor('local', B), 'the window to give the port back');
+    await sleep(100);
+    assert.equal(core.hub.isOpenFor('local', A), false, 'and it stays given back');
     assert.equal(core.hub.isOpenFor('local', B), false);
     assert.deepEqual([...ctl.meterRegistry.values()].map((r) => r.isHosted), [true, true]);
   });
