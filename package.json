@@ -1,6 +1,6 @@
 {
   "name": "dwm-control",
-  "version": "1.5.0-beta.6",
+  "version": "1.5.0-beta.7",
   "engines": {
     "node": ">=22.12"
   },
