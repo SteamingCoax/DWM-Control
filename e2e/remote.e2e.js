@@ -331,7 +331,8 @@ describe(`[${BROWSER}] when the host polls the meters itself`, () => {
     await server.core.setHostPolling(false);
     await p.waitForFunction(() => window.dwm.hostPollingMode === 'local', null, { timeout: 10000 });
     server.meters[0].watts = 150;
-    await p.waitForFunction((sid) => /^AVG 147/.test(document.getElementById(`meter-${sid}-gauge-sr-L`).textContent), METER_A.sid, { timeout: 20000 });
+    // The card is taken down and put back as the browser takes over the polling.
+    await p.waitForFunction((sid) => /^AVG 147/.test(document.getElementById(`meter-${sid}-gauge-sr-L`)?.textContent || ''), METER_A.sid, { timeout: 20000 });
     assertHealthy(p);
   });
 });
