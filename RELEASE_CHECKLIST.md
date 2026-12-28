@@ -62,6 +62,34 @@ Two meters attached, ideally one on protocol 1 firmware and one on protocol 2.
 - [ ] Raspberry Pi, no display: install the arm64 `.deb`, `dwm-control-server set-password`,
       enable the service, reboot, the page is reachable and the meter is live.
 
+### Host polling (Settings › Control › "Let this computer poll the meters")
+
+Run with two real meters, one of them on protocol 1 if available, and a second device
+signed in over the network. These are the checks that decide whether the switch can be on
+by default.
+
+- [ ] Switch on: both cards stay live without a gap longer than a second or two, and the
+      output log says the host computer is polling.
+- [ ] Two viewers on one meter (the window and a browser): both show the same reading,
+      and opening the browser does not change how often the meter's activity light blinks.
+- [ ] Refresh rate at both limits (10 ms and 2000 ms): readings follow, no failures are
+      logged, and the rate shown in the browser follows the host's.
+- [ ] A setting changed in the window (range, element, averaging, brightness, name) shows
+      in the browser within a second, and the other way round with "Change meter settings" on.
+- [ ] Unplug a meter: its card goes in the window and the browser; replug: both recover.
+- [ ] The protocol-1 meter connects, reads and takes a setting.
+- [ ] Disconnect and Connect on a card work from the window; from the browser they are
+      refused with a notice unless "Change meter settings" is on.
+- [ ] Firmware update from a card, real meter, to completion: the card shows progress,
+      the meter restarts by itself and the card returns to live readings. Repeat from the
+      browser with "Update firmware" on.
+- [ ] Start an update and close the browser that started it once the meter is in update
+      mode: finish the flash from the Firmware tab; the meter is polled again on its return.
+- [ ] Demo mode on: the two demo meters appear in the window and the browser; off: they
+      go from both, real meters untouched.
+- [ ] Switch off again: the window polls for itself as before and the browser recovers.
+- [ ] Headless (`DWM_HOST_POLLING=1 dwm-control-server run`): a browser shows live meters.
+
 ## Tier 3: packaged build on this Mac (`npm run build:mac:unsigned`)
 
 Run the `.app` from `/tmp/dwm-dist/mac` (Intel) or `/tmp/dwm-dist/mac-arm64`
