@@ -323,6 +323,28 @@ describe(`[${BROWSER}] when the host polls the meters itself`, () => {
     assertHealthy(p);
   });
 
+  it('draws a meter that appears while a control on the board is in use, once the control is let go', async () => {
+    await start({ hostPolling: true });
+    const p = await page();
+    await signIn(p, server);
+    await waitForMeters(p);
+    // The board will not redraw under a control that has the focus.
+    await p.locator(`#meter-card-${METER_A.sid} .meter-layout-select`).first().focus();
+    server.core.setHostDemo(true);
+    await sleep(1500);
+    assert.equal(await p.locator('#meter-card-demo-steady').count(), 0, 'not drawn under the user\'s hands');
+    await p.evaluate(() => document.activeElement.blur());
+    await p.locator('#meter-card-demo-steady').waitFor({ state: 'visible', timeout: 5000 });
+    await p.locator('#meter-card-demo-voice').waitFor({ state: 'visible', timeout: 5000 });
+    // And one that goes while a control is in use is taken away afterwards.
+    await p.locator(`#meter-card-${METER_A.sid} .meter-layout-select`).first().focus();
+    server.core.setHostDemo(false);
+    await sleep(1500);
+    await p.evaluate(() => document.activeElement.blur());
+    await p.locator('#meter-card-demo-steady').waitFor({ state: 'detached', timeout: 5000 });
+    assertHealthy(p);
+  });
+
   it('carries on when the host goes back to letting each viewer poll', async () => {
     await start({ hostPolling: true });
     const p = await page();
