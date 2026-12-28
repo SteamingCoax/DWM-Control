@@ -19,6 +19,7 @@
     const POWER_METRICS = ['inst', 'avg', 'peak', 'max', 'min', 'dev'];
     const BACKFILL_MS = 5 * 60 * 1000;   // the longest history window a card offers
     const UPDATE_HOLD_MS = 10 * 60 * 1000; // how long a finished update's card outlives the host's listing of it
+    const BOARD_RETRY_MS = 300;          // how often a declined board redraw is tried again
     const FRESH_CHECK_MS = 5000;         // how often this window checks it is still hearing from the host
     const RESYNC_MS = 60000;             // ...and how long it goes without asking for the whole picture again
     const ANSWER_TIMEOUT_MS = 5000;      // how long start-up waits to hear who polls before polling itself
@@ -306,7 +307,7 @@
         if (record && !record.isHosted) return; // not ours to change
         if (!record) {
             record = this._hostNewRecord(view);
-            if (!options.deferBoard) this.refreshMeterBoard?.();
+            if (!options.deferBoard) this._hostDrawBoard();
         }
 
         const previous = record.hostView;
@@ -349,6 +350,37 @@
         this.updateMeterCardUI?.(key);
     };
 
+    // The board declines to redraw while one of its controls is in use or a card's
+    // dialog is open. When this window polls for itself the next USB scan redraws anyway;
+    // here nothing would, so a redraw that was declined is tried again until every
+    // meter has its card and no card is left over.
+    P._hostBoardInStep = function() {
+        try {
+            if (!document.getElementById('meter-board')) return true; // nothing to draw on
+            const cards = document.querySelectorAll('[id^="meter-card-"]');
+            if (cards.length !== this.meterRegistry.size) return false;
+            for (const key of this.meterRegistry.keys()) {
+                if (!document.getElementById(`meter-card-${this.meterSafeId(key)}`)) return false;
+            }
+            return true;
+        } catch (_) {
+            return true; // nothing to draw on
+        }
+    };
+
+    P._hostDrawBoard = function() {
+        this.refreshMeterBoard?.();
+        if (this._hostBoardTimer || this._hostBoardInStep()) return;
+        this._hostBoardTimer = setInterval(() => {
+            if (this._hostActive() && !this._hostBoardInStep()) this.refreshMeterBoard?.();
+            if (!this._hostActive() || this._hostBoardInStep()) {
+                clearInterval(this._hostBoardTimer);
+                this._hostBoardTimer = null;
+            }
+        }, BOARD_RETRY_MS);
+        this._hostBoardTimer.unref?.();
+    };
+
     // A card the host no longer lists is kept only for an update this window is running
     // (or has just finished), so its progress and result stay on screen. A card that is
     // merely shown as updating because someone else started one goes with the host's list.
@@ -383,7 +415,7 @@
         }
         this._hostFixActive();
         // Only when the set of cards changed: redrawing the board disturbs whoever is using it.
-        if (changed) this.refreshMeterBoard?.();
+        if (changed) this._hostDrawBoard();
         for (const view of views) this._hostApplyView(view, { history: history[view.key], deferBoard: true });
     };
 

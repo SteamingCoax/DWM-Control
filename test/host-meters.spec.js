@@ -634,6 +634,50 @@ describe('host polling: staying in step with the host', () => {
     await until(() => ctl.hostPollingMode === 'local', 'the browser to take the polling back');
   });
 
+  it('a board redraw that was declined (a control in use) is tried again until every meter has its card', async () => {
+    connectWindow();
+    const { ctl } = makeWindow({ hostPolling: true });
+    // A stand-in board: it draws a card per meter, unless a control on it is in use.
+    const drawn = new Set();
+    let inUse = false;
+    let asked = 0;
+    ctl.refreshMeterBoard = () => {
+      asked += 1;
+      if (inUse) return;
+      drawn.clear();
+      for (const key of ctl.meterRegistry.keys()) drawn.add(`meter-card-${ctl.meterSafeId(key)}`);
+    };
+    document.getElementById = (id) => (id === 'meter-board' || drawn.has(id) ? {} : null);
+    document.querySelectorAll = () => [...drawn];
+    try {
+      await ctl.setupHostPolling();
+      await bothLive(ctl);
+      assert.equal(drawn.size, 2);
+      const settled = asked;
+      await sleep(700);
+      assert.equal(asked, settled, 'no redraws while the board is in step');
+
+      inUse = true;
+      core.setHostDemo(true);
+      await until(() => ctl.meterRegistry.size === 4, 'the demo meters to be listed');
+      await sleep(400);
+      assert.equal(drawn.size, 2, 'not drawn under the user\'s hands');
+      inUse = false;
+      await until(() => drawn.size === 4, 'the cards to be drawn once the control is let go');
+
+      inUse = true;
+      core.setHostDemo(false);
+      await until(() => ctl.meterRegistry.size === 2, 'the demo meters to go');
+      inUse = false;
+      await until(() => drawn.size === 2, 'the left-over cards to be taken away');
+      const quiet = asked;
+      await sleep(700);
+      assert.equal(asked, quiet, 'and the retrying stops');
+    } finally {
+      document.querySelectorAll = () => [];
+    }
+  });
+
   it('who polls cannot be changed while a firmware update is running', async () => {
     connectWindow();
     const { ctl, seen } = makeWindow();
