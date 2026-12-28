@@ -157,6 +157,7 @@ describe('viewer interface: a browser on the network', () => {
     ['meter-disconnect', { key: KEY_A }, 'meterSettings'],
     ['meters-set-rate', { rateMs: 500 }, 'meterSettings'],
     ['meter-restart', { key: KEY_A }, 'meterRestart'],
+    ['meter-enter-dfu', { key: KEY_A }, 'firmware'],
   ];
 
   it('every channel that changes something names the switch it needs', () => {

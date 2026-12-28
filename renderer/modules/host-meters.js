@@ -27,7 +27,6 @@
         disconnected: 'disconnected',
         released: 'updating',
     };
-    const DFU_MESSAGE = 'Updating firmware from the card is not available yet while the host polls meters. Turn off "Let this computer poll the meters" in Settings to update.';
 
     const api = () => window.electronAPI || {};
     const fixed = (value, digits) => (Number.isFinite(Number(value)) ? Number(value) : 0).toFixed(digits);
@@ -181,7 +180,8 @@
                 await ask(a.meterRefresh(key));
                 return this._hostAnswerRead(record.hostView, record.hostReading, 'sys.fw', fields);
             }
-            case 'sys.dfu': throw apiError('ERR_HOST', DFU_MESSAGE);
+            // The host sends the meter into update mode and steps aside until it is back.
+            case 'sys.dfu': await ask(a.meterEnterDfu(key)); return ok();
             default: throw apiError('ERR_UNKNOWN_CMD', `${cmd} is not available while the host polls meters`);
         }
     };
@@ -675,6 +675,23 @@
             })
             .catch(error => this.appendOutput?.(`Could not change demo mode: ${error.message}`));
         return true;
+    };
+
+    // Firmware update from a card: the steps stay here (download, wait for the update-mode
+    // device, upload, wait for the meter to return); only the first one differs, because
+    // the host holds the port. A refusal stops the update instead of being waited out.
+    const origEnterDfu = P._fwEnterDfu;
+    P._fwEnterDfu = async function(key) {
+        const record = this.meterRegistry.get(key);
+        if (!record?.isHosted) return origEnterDfu.call(this, key);
+        if (typeof api().meterEnterDfu !== 'function') throw new Error('This host cannot start a firmware update from here.');
+        const res = await api().meterEnterDfu(key);
+        if (!res || !res.success) throw new Error(res?.error || 'The host could not put the meter into update mode.');
+        if (record.state?.fwUpdate) record.state.fwUpdate.dfuSent = true;
+        record.connectionState = 'updating';
+        this._hostFixActive();
+        this.updateMeterCardUI?.(key);
+        return undefined;
     };
 
     const origTiming = P._applyGlobalTimingMs;

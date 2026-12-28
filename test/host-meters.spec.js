@@ -78,6 +78,7 @@ function connectWindow({ remote = false, permissions = null, clientId = remote ?
       ? async () => ({ success: false, hostOnly: true, error: 'host only' })
       : async (on) => ({ success: true, demo: core.setHostDemo(on === true) }),
     metersSubscribe: (opts) => invoke('meters-subscribe', opts),
+    meterEnterDfu: (key) => invoke('meter-enter-dfu', { key }),
     metersSetRate: (rateMs) => invoke('meters-set-rate', { rateMs }),
     meterRefresh: (key) => invoke('meter-refresh', { key }),
     meterSetConfig: (opts) => invoke('meter-set-config', opts),
@@ -257,9 +258,34 @@ describe('host polling on: the host computer\'s own window', () => {
     await assert.rejects(ctl.sendApiCommand(KEY_A, 'cfg.set', { key: 'bright', val: 3 }), { code: 'ERR_BAD_ENUM' });
   });
 
-  it('does not offer a firmware update from the card yet', async () => {
-    await assert.rejects(ctl.sendApiCommand(KEY_A, 'sys.dfu'), /not available yet while the host polls/);
-    assert.ok(!meters[0].commands().includes('sys.dfu'));
+  it('starts a firmware update from the card: the host sends the meter to update mode and steps aside', async () => {
+    const record = ctl.meterRegistry.get(KEY_A);
+    record.state.fwUpdate = { stage: 'entering-dfu', version: '9.9.9' };
+    await ctl._fwEnterDfu(KEY_A);
+    assert.equal(meters[0].commands().filter((c) => c === 'sys.dfu').length, 1);
+    assert.equal(sim.serialManager.isOpen(A), false, 'the port is free for the update');
+    assert.equal(record.connectionState, 'updating');
+    assert.equal(record.state.fwUpdate.dfuSent, true);
+    assert.equal(core.meters.get(KEY_A).state, 'released');
+    assert.equal(ctl.meterRegistry.get(KEY_B).connectionState, 'connected', 'the other meter carries on');
+
+    // Update mode, then flashed and restarted: the card comes back by itself.
+    sim.serialManager.unplug(A);
+    await sleep(100);
+    assert.equal(ctl.meterRegistry.get(KEY_A), record, 'its card stays while it is away');
+    assert.equal(record.connectionState, 'updating');
+    record.connectionState = 'available'; // what the card's update steps do once the upload is done
+    sim.serialManager.replug(A);
+    const found = await ctl._fwFindReturnedMeter({ key: KEY_A, serialNumber: record.serialNumber });
+    assert.equal(found, null, 'not back yet');
+    await until(() => record.connectionState === 'connected', 'the meter to return');
+    assert.equal(await ctl._fwFindReturnedMeter({ key: KEY_A, serialNumber: record.serialNumber }), record);
+  });
+
+  it('the plain "enter update mode" command goes the same way', async () => {
+    await ctl.sendApiCommand(KEY_A, 'sys.dfu');
+    assert.equal(core.meters.get(KEY_A).state, 'released');
+    await until(() => ctl.meterRegistry.get(KEY_A).connectionState === 'updating', 'the card to show it');
   });
 
   it('changes the refresh rate on the host, for everyone, and remembers it', async () => {
@@ -365,6 +391,9 @@ describe('host polling on: a browser on the network', () => {
     });
     await assert.rejects(ctl.sendApiCommand(KEY_A, 'sys.rst'), { code: 'NOT_ALLOWED' });
     assert.equal(meters[0].cfg.bright, '7');
+    await assert.rejects(ctl._fwEnterDfu(KEY_A), /updating firmware/i, 'a firmware update stops with the reason');
+    assert.equal(ctl.meterRegistry.get(KEY_A).connectionState, 'connected');
+    assert.equal(meters[0].commands().includes('sys.dfu'), false);
 
     await ctl.disconnectMeter(KEY_A);
     assert.equal(ctl.meterRegistry.get(KEY_A).connectionState, 'connected');
