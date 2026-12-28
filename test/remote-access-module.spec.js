@@ -185,6 +185,7 @@ describe('another app plugs in with an adapter and nothing else', () => {
     const browser = await TestBrowser.signIn(origin, password);
     assert.deepEqual((await browser.get('/api/session')).json.permissions, { relays: false, presets: false });
     assert.equal((await browser.get('/api/session')).json.app, 'Other App');
+    assert.equal('api' in (await browser.get('/api/session')).json, false, 'an app that names no API number reports none');
     assert.deepEqual(await browser.rpc('device:list'), [{ id: 'usbserial:1', name: 'forward' }]);
     assert.deepEqual(await browser.rpc('gpio:getRelayStates'), [false, false]);
 

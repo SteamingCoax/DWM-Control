@@ -58,6 +58,9 @@ Two meters attached, ideally one on protocol 1 firmware and one on protocol 2.
       through without reloading the browser.
 - [ ] Firmware update from the browser with "Update firmware" on, real meter, to completion.
 - [ ] Unplug a meter: both the host and the browser show it gone; replug: both recover.
+- [ ] With network access on and encrypted, Settings › Network shows "Pair the iPhone or iPad
+      app" with a QR code; a phone's camera reads it as a `dwmcontrol://pair?...` link. With
+      encryption off the block is gone.
 - [ ] "Sign out all browsers" returns every device to the sign-in page. Switch off: the
       address stops answering.
 - [ ] Raspberry Pi, no display: install the arm64 `.deb`, `dwm-control-server set-password`,

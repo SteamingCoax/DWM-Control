@@ -120,6 +120,10 @@ describe('desktop app', { skip: enabled ? false : 'set DWM_E2E_DESKTOP=1 (needs 
     assert.ok(addresses.every((a) => a.startsWith('https://') && a.endsWith(`:${port}`)), addresses.join(', '));
     const shown = await win.locator('#network-fingerprint').innerText();
     assert.match(shown, /^This computer's certificate, SHA-256 fingerprint: ([0-9A-F]{2}:){31}[0-9A-F]{2}$/);
+    // The pairing code for the phone app is drawn beside it.
+    await win.locator('#network-pairing-qr svg path').waitFor();
+    const pairing = (await win.evaluate(() => window.electronAPI.networkGetState())).status.pairing;
+    assert.match(pairing.code, new RegExp(`^dwmcontrol://pair\\?v=1&k=[A-Za-z0-9_-]{43}&p=${port}&a=`));
 
     const keyFile = path.join(tmp, 'user-data', 'network-tls-key.pem');
     // Windows has no owner-only file mode; there the files are protected by the user profile's own permissions.

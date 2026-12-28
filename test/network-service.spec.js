@@ -174,10 +174,26 @@ describe('RemoteAccessService', () => {
     await service.init();
     assert.equal(service.getState().status.certificate.fingerprint256, first, 'a browser that trusted it once is not asked again');
 
+    // The pairing code for the phone app: where this computer is and its key's fingerprint.
+    const pairing = service.getState().status.pairing;
+    const url = new URL(pairing.code);
+    assert.equal(url.protocol, 'dwmcontrol:');
+    assert.equal(url.host, 'pair');
+    assert.equal(url.searchParams.get('v'), '1');
+    assert.equal(url.searchParams.get('k'), service.getState().status.certificate.keyPin);
+    assert.match(url.searchParams.get('k'), /^[A-Za-z0-9_-]{43}$/);
+    assert.equal(url.searchParams.get('p'), String(port));
+    assert.ok(url.searchParams.getAll('a').length >= 1);
+    assert.ok(url.searchParams.get('n'));
+    assert.doesNotMatch(pairing.code, /long|enough|pw/, 'never the password');
+    assert.equal(pairing.qr.rows.length, pairing.qr.size);
+    assert.equal(service.getState().status.pairing, pairing, 'drawn once, not at every look');
+
     state = await service.update({ encrypt: false });
     assert.equal(state.status.running, true);
     assert.equal(state.status.secure, false);
     assert.equal(state.status.certificate, null);
+    assert.equal(state.status.pairing, null, 'no pairing without encryption: there is no key to recognise the computer by');
     assert.ok(state.status.addresses.every((a) => a.url.startsWith('http://')));
     assert.equal((await request(`http://127.0.0.1:${port}`, '/login')).status, 200);
     state = await service.update({ encrypt: true });

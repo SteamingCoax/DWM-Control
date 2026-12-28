@@ -42,6 +42,9 @@ const permissions = createPermissionSet({
 const app = {
   name: 'My App',                      // sign-in page, messages, cookie name
   version: '1.0.0',
+  apiVersion: 1,                       // optional: a number a client that is not this page (a phone app) checks;
+                                       // sent as `api` in the answers to signing in and to /api/session
+  pairingScheme: 'myapp',              // optional: with it, getState() carries a pairing code for a phone app
   permissions,
 
   // Channels a browser may call: the same names the desktop window uses over IPC.
@@ -96,6 +99,14 @@ remote.signOutAll()
 remote.broadcast(channel, payload)   // an event for every connected browser
 await remote.dispose()               // on quit
 ```
+
+With a `pairingScheme`, and only while running encrypted, `status.pairing` is
+`{ code, qr: { size, rows } }`: `code` is `<scheme>://pair?v=1&k=<key fingerprint>&p=<port>&a=<address>...&n=<name>`
+and `rows` is the same text as a QR code (strings of `1` and `0`, drawn by `qr.js` with no
+dependency). The key fingerprint is the SHA-256 of the certificate's public key, base64url. A
+phone app that scans the code can recognise this computer without a certificate warning, and a
+renewed certificate keeps the key, so it is still recognised afterwards. The code never
+carries the password.
 
 `getState()` never contains the password hash or the private key. `update` and `setPassword`
 answer with the new state, plus `error` (a sentence for the owner) when they refuse.

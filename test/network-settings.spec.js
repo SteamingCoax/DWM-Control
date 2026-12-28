@@ -21,7 +21,7 @@ afterEach(() => {
 
 const IDS = ['network-host', 'network-remote', 'network-enabled', 'network-encrypt', 'network-fingerprint', 'network-status', 'network-addresses', 'network-password',
   'network-password-save', 'network-port', 'network-allow-all', 'network-sessions', 'network-sign-out-all',
-  'network-remote-summary', 'network-remote-signout', ...PERMISSION_KEYS.map((k) => `network-perm-${k}`)];
+  'network-remote-summary', 'network-remote-signout', 'network-pairing', 'network-pairing-qr', ...PERMISSION_KEYS.map((k) => `network-perm-${k}`)];
 
 // Elements for every id in the panel, with recorded event handlers.
 function buildDom() {
@@ -50,6 +50,34 @@ const hostState = (over = {}) => ({
     addresses: [{ url: 'https://192.168.1.5:8380' }, { url: 'https://shack.local:8380' }], ...(over.status || {}),
   },
   ...(over.error ? { error: over.error } : {}),
+});
+
+describe('the pairing code for the phone app', () => {
+  const qr = { size: 3, rows: ['110', '001', '111'] };
+
+  it('is drawn dark on white with a four-module margin, runs of dark modules as one shape', () => {
+    const svg = makeControlStub()._networkQrSvg(qr);
+    assert.match(svg, /viewBox="0 0 11 11"/);
+    assert.match(svg, /<rect width="11" height="11" fill="#ffffff"\/>/);
+    assert.match(svg, /d="M4 4h2v1h-2zM6 5h1v1h-1zM4 6h3v1h-3z" fill="#000000"/);
+    assert.doesNotMatch(svg, /style=|<script|on[a-z]+=/, 'attributes only: the served page allows no inline style or script');
+  });
+
+  it('draws nothing from a drawing that is not a square of 0s and 1s', () => {
+    const ctl = makeControlStub();
+    for (const bad of [null, {}, { rows: [] }, { rows: ['10', '1'] }, { rows: ['1<', '01'] }, { rows: [1, 0] }]) assert.equal(ctl._networkQrSvg(bad), '');
+  });
+
+  it('shows the block while there is a code and hides it when there is none', () => {
+    const els = buildDom();
+    const ctl = makeControlStub();
+    ctl._applyNetworkState(hostState({ status: { pairing: { code: 'dwmcontrol://pair?v=1', qr } } }));
+    assert.equal(els['network-pairing'].hidden, false);
+    assert.match(els['network-pairing-qr'].innerHTML, /^<svg /);
+    ctl._applyNetworkState(hostState({ status: { pairing: null } }));
+    assert.equal(els['network-pairing'].hidden, true);
+    assert.equal(els['network-pairing-qr'].innerHTML, '');
+  });
 });
 
 describe('_renderSettingsNetwork', () => {
@@ -100,6 +128,7 @@ describe('_applyNetworkState on the host', () => {
     assert.equal(els['network-fingerprint'].textContent, 'This computer\'s certificate, SHA-256 fingerprint: AB:CD:EF:01');
     assert.equal(els['network-fingerprint'].classList.contains('network-status--error'), false);
     assert.match(els['network-addresses'].innerHTML, /shack\.local/);
+    assert.equal(els['network-pairing'].hidden, true, 'no pairing code, no pairing block');
     assert.equal(els['network-port'].value, '8380');
     assert.equal(els['network-password-save'].textContent, 'Change password');
     assert.equal(els['network-allow-all'].checked, false);
