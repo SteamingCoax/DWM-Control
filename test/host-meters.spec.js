@@ -74,6 +74,9 @@ function connectWindow({ remote = false, permissions = null, clientId = remote ?
     metersSetEnabled: remote
       ? async () => ({ success: false, hostOnly: true, error: 'host only' })
       : async (on) => ({ success: true, enabled: await core.setHostPolling(on === true) }),
+    metersSetDemo: remote
+      ? async () => ({ success: false, hostOnly: true, error: 'host only' })
+      : async (on) => ({ success: true, demo: core.setHostDemo(on === true) }),
     metersSubscribe: (opts) => invoke('meters-subscribe', opts),
     metersSetRate: (rateMs) => invoke('meters-set-rate', { rateMs }),
     meterRefresh: (key) => invoke('meter-refresh', { key }),
@@ -415,6 +418,60 @@ describe('host polling on: a browser on the network', () => {
     await until(() => ctl.hostPollingMode === 'local', 'local mode');
     assert.ok(seen.output.some((line) => /stopped polling/.test(line)));
     await until(() => ctl.meterRegistry.size === 2 && [...ctl.meterRegistry.values()].every((r) => !r.isHosted), 'its own records');
+  });
+});
+
+describe('demo mode while the host polls', () => {
+  const demoCards = (ctl) => [...ctl.meterRegistry.values()].filter((r) => r.isHostedDemo);
+  const demoLive = (ctl) => until(() => {
+    const cards = demoCards(ctl);
+    return cards.length === 2 && cards.every((r) => r.connectionState === 'connected' && r.state && r.state.history.length >= 2) ? cards : null;
+  }, 'both demo cards live');
+
+  it('the host window\'s Demo mode switch shows the host\'s demo meters, to a browser too', async () => {
+    connectWindow();
+    const { ctl } = makeWindow({ hostPolling: true });
+    await ctl.setupHostPolling();
+    await bothLive(ctl);
+    assert.equal(ctl.setDemoMode(true), true);
+    const cards = await demoLive(ctl);
+    await until(() => cards.every((r) => r.hostView.name), 'the demo meters\' names');
+    assert.deepEqual(cards.map((r) => [r.key, r.friendlyName]), [['demo:steady', 'Demo Steady'], ['demo:voice', 'Demo Voice']]);
+    assert.ok(cards.every((r) => r.isHosted && !r.isDemo), 'they are the host\'s, not this window\'s own');
+    assert.equal(ctl.config.demoMode, true);
+    assert.equal(core.meters.demo, true);
+    assert.equal(ctl.meterRegistry.size, 4);
+
+    // A setting on a demo meter goes to the host like any other.
+    await ctl.sendApiCommand('demo:steady', 'cfg.set', { key: 'range', val: 2 });
+    assert.equal(core.meters.get('demo:steady').range.label, '4x');
+
+    connectWindow({ remote: true, permissions: {} });
+    const browser = makeWindow();
+    await browser.ctl.setupHostPolling();
+    await demoLive(browser.ctl);
+    assert.equal(browser.ctl.setDemoMode(false), false, 'a browser cannot turn the host\'s demo off');
+    assert.ok(browser.seen.output.some((line) => /set on the host computer/.test(line)));
+    assert.equal(core.meters.demo, true);
+  });
+
+  it('a host window that had demo mode on carries it over, and puts its own demo meters away', async () => {
+    connectWindow();
+    const { ctl } = makeWindow({ demoMode: true });
+    ctl.connectMeter = async () => {};
+    ctl._autoQueryMeterOnConnect = () => {};
+    await ctl.setupHostPolling();
+    await until(() => [...ctl.meterRegistry.values()].filter((r) => r.isDemo).length === 2, 'its own demo meters');
+    assert.equal(await ctl.setHostPolling(true), true);
+    await until(() => demoCards(ctl).length === 2, 'the host\'s demo meters');
+    assert.equal([...ctl.meterRegistry.values()].filter((r) => r.isDemo).length, 0);
+    assert.equal(core.meters.demo, true);
+
+    assert.equal(await ctl.setHostPolling(false), true);
+    await until(() => ctl.hostPollingMode === 'local', 'local mode');
+    await until(() => [...ctl.meterRegistry.values()].filter((r) => r.isDemo).length === 2, 'its own demo meters again');
+    assert.equal(demoCards(ctl).length, 0);
+    ctl.setDemoMode(false); // stops this window's own demo timers
   });
 });
 

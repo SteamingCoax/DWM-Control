@@ -62,7 +62,9 @@ afterEach(async () => {
 describe('meter service: finding and connecting', () => {
   it('needs nothing from Electron', () => {
     const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'core', 'meter-service.js'), 'utf8');
-    assert.deepEqual([...source.matchAll(/require\('([^']+)'\)/g)].map((m) => m[1]), ['events']);
+    assert.deepEqual([...source.matchAll(/require\('([^']+)'\)/g)].map((m) => m[1]), ['events', './demo-meter']);
+    const demo = fs.readFileSync(path.join(__dirname, '..', 'lib', 'core', 'demo-meter.js'), 'utf8');
+    assert.deepEqual([...demo.matchAll(/require\('([^']+)'\)/g)].map((m) => m[1]), ['events', './sim-meter']);
   });
 
   it('keys a meter the way the desktop window does', () => {
@@ -547,5 +549,67 @@ describe('meter service: timing', () => {
     const from = snaps(meter);
     await until(() => snaps(meter) - from >= 5, 'polling to carry on');
     assert.equal(manager.openCount.get(A), opens, 'no reconnect');
+  });
+});
+
+describe('meter service: demo mode', () => {
+  const demoLive = () => until(() => {
+    const list = service.list().filter((m) => m.demo);
+    return list.length === 2 && list.every((m) => m.state === 'connected' && m.reading && m.averagingS !== null) ? list : null;
+  }, 'both demo meters');
+
+  it('adds two pretend meters that are polled like real ones, beside the real one', async () => {
+    setup();
+    const demoEvents = [];
+    service.on('demo', (on) => demoEvents.push(on));
+    service.start();
+    await connected();
+    assert.equal(service.setDemo(true), true);
+    const list = await demoLive();
+    assert.deepEqual(list.map((m) => m.key), ['demo:steady', 'demo:voice']);
+    assert.deepEqual(list.map((m) => m.name), ['Demo_Steady', 'Demo_Voice']);
+    assert.ok(Math.abs(list[0].reading.inst - 50) < 1);
+    assert.equal(service.get(KEY_A).demo, false);
+    assert.equal(service.snapshot().demo, true);
+    await until(() => service.history('demo:voice').length >= 3, 'demo readings to be kept');
+    assert.deepEqual(demoEvents, [true]);
+  });
+
+  it('a demo meter takes settings like a real one and survives USB scans', async () => {
+    setup([]);
+    service.setDemo(true);
+    service.start();
+    await demoLive();
+    await service.setConfig('demo:steady', 'range', 2);
+    assert.equal(service.get('demo:steady').range.label, '4x');
+    assert.equal(await service.rename('demo:steady', 'Bench'), 'Bench');
+    await sleep(100); // several scans that list no such port
+    assert.equal(service.get('demo:steady').state, 'connected');
+    assert.equal(manager.openPorts.size, 0, 'no serial port is involved');
+  });
+
+  it('turning demo mode off removes them and nothing else', async () => {
+    setup();
+    service.setDemo(true);
+    service.start();
+    await demoLive();
+    await connected();
+    const lists = [];
+    service.on('meters', (list) => lists.push(list.map((m) => m.key)));
+    assert.equal(service.setDemo(false), false);
+    assert.deepEqual(service.list().map((m) => m.key), [KEY_A]);
+    assert.deepEqual(lists, [[KEY_A]]);
+    assert.equal(service.get(KEY_A).state, 'connected');
+  });
+
+  it('remembers demo mode across a stop and start', async () => {
+    setup([]);
+    service.setDemo(true);
+    service.start();
+    await demoLive();
+    await service.stop();
+    assert.deepEqual(service.list(), []);
+    await service.start();
+    await demoLive();
   });
 });
