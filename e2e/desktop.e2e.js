@@ -224,11 +224,8 @@ describe('desktop app', { skip: enabled ? false : 'set DWM_E2E_DESKTOP=1 (needs 
     const box = win.locator('#control-host-polling');
     await box.waitFor({ state: 'visible' });
     assert.equal(await box.isDisabled(), false, 'the host computer\'s own window can change it');
-    assert.equal(await box.isChecked(), false, 'off by default');
-    assert.equal(await win.evaluate(() => window.dwm.hostPollingMode), 'local');
-
-    await box.check();
-    await win.waitForFunction(() => window.dwm.hostPollingMode === 'host', null, { timeout: 10000 });
+    assert.equal(await box.isChecked(), true, 'on by default');
+    assert.equal(await win.evaluate(() => window.dwm.hostPollingMode), 'host');
     const subscribed = await win.evaluate(() => window.electronAPI.metersSubscribe());
     assert.equal(subscribed.enabled, true);
     assert.ok(Array.isArray(subscribed.meters));
@@ -236,6 +233,10 @@ describe('desktop app', { skip: enabled ? false : 'set DWM_E2E_DESKTOP=1 (needs 
     await box.uncheck();
     await win.waitForFunction(() => window.dwm.hostPollingMode === 'local', null, { timeout: 10000 });
     assert.equal((await win.evaluate(() => window.electronAPI.metersSubscribe())).enabled, false);
+
+    await box.check();
+    await win.waitForFunction(() => window.dwm.hostPollingMode === 'host', null, { timeout: 10000 });
+    assert.equal((await win.evaluate(() => window.electronAPI.metersSubscribe())).enabled, true);
     await win.click('#settings-tab-network');
   });
 

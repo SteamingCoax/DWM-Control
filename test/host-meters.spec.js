@@ -100,7 +100,8 @@ function connectWindow({ remote = false, permissions = null, clientId = remote ?
 function makeWindow(config = {}) {
   const seen = { output: [], status: [], announce: [], board: 0, saved: 0 };
   const ctl = makeControlStub({
-    config: { meterCardOrder: [], boardCardOrder: [], ...config },
+    // These tests say who polls; a window with no saved choice is covered by its own test.
+    config: { meterCardOrder: [], boardCardOrder: [], hostPolling: false, ...config },
     appendOutput(text) { seen.output.push(text); },
     setMeterStatus(key, text, tone) { seen.status.push({ key, text, tone }); },
     announce(text) { seen.announce.push(text); },
@@ -120,10 +121,21 @@ const bothLive = (ctl) => until(() => {
   return a && b && [a, b].every((r) => r.connectionState === 'connected' && r.state && r.state.history.length >= 2 && r.hostView.averagingS !== null);
 }, 'both meters live in the window');
 
-describe('host polling off (the default)', () => {
+describe('host polling is on unless it was switched off', () => {
+  it('a window with no saved choice asks the host to poll', async () => {
+    connectWindow();
+    const { ctl } = makeWindow({ hostPolling: undefined });
+    await ctl.setupHostPolling();
+    assert.equal(ctl.hostPollingMode, 'host');
+    assert.equal(core.hostPolling, true);
+    await bothLive(ctl);
+  });
+});
+
+describe('host polling switched off', () => {
   it('the window polls for itself, exactly as before', async () => {
     const { calls } = connectWindow();
-    const { ctl } = makeWindow();
+    const { ctl } = makeWindow({ hostPolling: false });
     let scans = 0;
     ctl.connectMeter = async () => { scans += 1; };
     assert.equal(await ctl.setupHostPolling(), false);

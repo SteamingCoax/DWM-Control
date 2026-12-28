@@ -170,7 +170,7 @@
     const debugLoggingEnabled = this.config?.globalDebugLoggingEnabled === true;
     const autoStart = this.config?.globalAutoStartPolling !== false;
     // Who polls is the host computer's choice; a browser is shown it and cannot change it.
-    const hostPollingOn = this.hostPollingMode === 'host' || (this.hostPollingMode !== 'local' && this.config?.hostPolling === true);
+    const hostPollingOn = this.hostPollingMode === 'host' || (this.hostPollingMode !== 'local' && this.config?.hostPolling !== false);
     const hostPollingMine = this.hostIsThisComputer === true;
     const hostPollingHelp = typeof this._hostSettingHelp === 'function' ? this._hostSettingHelp() : '';
     return `<div class="sv-props-section">

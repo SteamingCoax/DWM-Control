@@ -586,7 +586,7 @@
         if (typeof a.onMetersEvent === 'function') a.onMetersEvent(event => this._hostOnEvent(event));
 
         // Only the host computer's own window can say who polls; a browser is told.
-        const want = this.config?.hostPolling === true;
+        const want = this.config?.hostPolling !== false; // on unless it was switched off
         const decide = typeof a.metersSetEnabled === 'function'
             ? Promise.resolve().then(() => a.metersSetEnabled(want)).catch(() => null)
             : Promise.resolve(null);
@@ -643,7 +643,7 @@
     // brought up to date here whenever the answer changes.
     P._hostSettingHelp = function() {
         if (this.hostIsThisComputer === true) {
-            return 'This computer reads each meter once and every window or browser watches, so more viewers do not add traffic to a meter. Off by default while it is being tested.';
+            return 'This computer reads each meter once and every window or browser watches, so more viewers do not add traffic to a meter. Switch it off to have each window poll the meters itself, as before.';
         }
         return `Set on the host computer. It is ${this._hostActive() ? 'on' : 'off'}.`;
     };

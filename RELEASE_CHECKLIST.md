@@ -65,8 +65,8 @@ Two meters attached, ideally one on protocol 1 firmware and one on protocol 2.
 ### Host polling (Settings › Control › "Let this computer poll the meters")
 
 Run with two real meters, one of them on protocol 1 if available, and a second device
-signed in over the network. These are the checks that decide whether the switch can be on
-by default.
+signed in over the network. The switch is on by default; these are the checks that decide
+whether the old way (each window polling for itself) can be removed.
 
 - [ ] Switch on: both cards stay live without a gap longer than a second or two, and the
       output log says the host computer is polling.
@@ -88,7 +88,8 @@ by default.
 - [ ] Demo mode on: the two demo meters appear in the window and the browser; off: they
       go from both, real meters untouched.
 - [ ] Switch off again: the window polls for itself as before and the browser recovers.
-- [ ] Headless (`DWM_HOST_POLLING=1 dwm-control-server run`): a browser shows live meters.
+- [ ] Headless (`dwm-control-server run`): a browser shows live meters; with
+      `DWM_HOST_POLLING=0` the browser polls for itself as before.
 
 ## Tier 3: packaged build on this Mac (`npm run build:mac:unsigned`)
 
