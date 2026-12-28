@@ -276,6 +276,7 @@
         record.protocolVersion = record.state.protocolVersion;
         if (Number.isFinite(this._hostRateMs)) record.state.pollIntervalMs = this._hostRateMs;
         record.connectionState = 'connected';
+        record.hostReconnecting = false;
         if (!this.activeMeterKey) this.activeMeterKey = key;
         this.isConnected = true;
         if (history) this._hostBackfill(record, history, view.maxPowerW || 0);
@@ -334,6 +335,7 @@
             this._hostCloseRawPort(record); // a raw-command port of this window's own goes with the connection
         }
         record.connectionState = target;
+        record.hostReconnecting = false;
         if (target === 'disconnected') {
             record.hostReading = null;
             this.resetMeterReadings?.(key);
@@ -343,7 +345,7 @@
             // The host lost the meter and is trying again by itself. Say so, as the window's
             // own watchdog used to: silence here would leave a screen reader user guessing.
             const name = record.friendlyName || 'DWM V2';
-            this.setMeterStatus?.(key, 'Not responding. The host computer is reconnecting.', 'warning');
+            record.hostReconnecting = true; // the card's status line says so until the meter is back or goes
             this.appendOutput?.(`${name} at ${record.portPath} stopped responding; the host computer is reconnecting.`);
             this.announce?.(`${name} is not responding. Reconnecting.`, { assertive: true });
         } else if (target === 'not-configured') {
