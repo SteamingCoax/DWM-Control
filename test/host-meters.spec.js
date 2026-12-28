@@ -204,7 +204,6 @@ describe('the host computer\'s own window', () => {
     assert.equal(ctl._hostActive(), true);
     assert.equal(ctl.hostIsThisComputer, true);
     const record = ctl.meterRegistry.get(KEY_A);
-    assert.equal(record.isHosted, true);
     assert.equal(record.portPath, A);
     assert.equal(record.apiUid, meters[0].uid);
     assert.equal(record.elementRating, 100);
@@ -214,7 +213,7 @@ describe('the host computer\'s own window', () => {
     assert.equal(record.state.history[record.state.history.length - 1].inst, 48.2);
     assert.equal(ctl.isConnected, true);
     assert.ok(ctl.activeMeterKey);
-    assert.ok(seen.output.some((line) => /polled by the host/.test(line)));
+    assert.ok(seen.output.some((line) => /This computer is reading the meters/.test(line)));
     for (const channel of ['get-serial-ports', 'open-serial-port', 'write-serial']) {
       assert.equal(calls.includes(channel), false, `the window called ${channel}`);
     }
@@ -223,7 +222,6 @@ describe('the host computer\'s own window', () => {
 
   it('keeps receiving readings with no timer of its own', async () => {
     const record = ctl.meterRegistry.get(KEY_A);
-    assert.equal(record.state.monitorTimer ?? null, null);
     const from = record.state.history.length;
     await until(() => record.state.history.length >= from + 5, 'more readings');
     ctl.stopMeterMonitoring(KEY_A, true);
@@ -339,7 +337,7 @@ describe('the host computer\'s own window', () => {
   });
 
   it('changes the refresh rate on the host, for everyone, and remembers it', async () => {
-    ctl._applyGlobalTimingMs(500, { persist: true });
+    ctl._applyGlobalTimingMs(500);
     await until(() => core.meters.rateMs === 500, 'the host rate');
     await until(() => ctl.meterRegistry.get(KEY_A).state.pollIntervalMs === 500, 'the card to show it');
     assert.equal(ctl._getGlobalTimingMs(), 500);
@@ -354,8 +352,6 @@ describe('the host computer\'s own window', () => {
     assert.equal(core.meters.get(KEY_B).state, 'disconnected');
     assert.equal(sim.serialManager.isOpen(B), false);
     assert.equal(ctl.meterRegistry.get(KEY_A).connectionState, 'connected');
-    await ctl.connectMeter(KEY_B, { autoConnect: true });
-    assert.equal(core.meters.get(KEY_B).state, 'disconnected', 'the window\'s own auto-connect does nothing');
     await ctl.connectMeter(KEY_B);
     await until(() => ctl.meterRegistry.get(KEY_B).connectionState === 'connected', 'the card to reconnect');
   });
@@ -388,6 +384,9 @@ describe('the host computer\'s own window', () => {
     assert.ok(calls.includes('open-serial-port'));
     await until(() => meters[0].frames.some((f) => f.cmd === 'sys.fw' && f.req), 'the frame to reach the meter');
     assert.equal(sim.serialManager.openCount.get(A), 1, 'the port is shared, not reopened');
+    assert.equal(core.hub.isOpenFor('local', A), true);
+    await ctl._fwEnterDfu(KEY_A);
+    await until(() => !core.hub.isOpenFor('local', A), 'the window to let go of the port for an update');
   });
 });
 
@@ -419,7 +418,7 @@ describe('a browser on the network', () => {
     assert.equal(ctl.meterRegistry.get(KEY_A).connectionState, 'connected');
     assert.ok(seen.status.some((s) => s.key === KEY_A && s.tone === 'warning' && /changing meter settings/i.test(s.text)));
 
-    ctl._applyGlobalTimingMs(500, { persist: true });
+    ctl._applyGlobalTimingMs(500);
     await until(() => seen.output.some((line) => /Refresh rate not changed/.test(line)), 'the refusal to be shown');
     assert.equal(core.meters.rateMs, 20);
   });
@@ -432,7 +431,7 @@ describe('a browser on the network', () => {
     await ctl.sendApiCommand(KEY_A, 'cfg.set', { key: 'range', val: 0 });
     assert.equal(meters[0].cfg.range, '0');
     assert.equal(core.meters.get(KEY_A).range.label, '1x');
-    ctl._applyGlobalTimingMs(250, { persist: true });
+    ctl._applyGlobalTimingMs(250);
     await until(() => ctl._getGlobalTimingMs() === 250, 'the new rate');
     assert.equal(ctl.config.globalSampleIntervalMs, undefined, 'the host\'s rate is not saved as this browser\'s own');
   });
@@ -487,7 +486,7 @@ describe('demo mode', () => {
     const cards = await demoLive(ctl);
     await until(() => cards.every((r) => r.hostView.name), 'the demo meters\' names');
     assert.deepEqual(cards.map((r) => [r.key, r.friendlyName]), [['demo:steady', 'Demo Steady'], ['demo:voice', 'Demo Voice']]);
-    assert.ok(cards.every((r) => r.isHosted && !r.isDemo), 'they are the host\'s, not this window\'s own');
+    assert.ok(cards.every((r) => r.isHostedDemo));
     assert.equal((await ctl.sendApiCommand('demo:steady', 'sys.id')).dname, 'Demo Steady', 'the name the card is given after connecting');
     assert.equal(ctl.config.demoMode, true);
     assert.equal(core.meters.demo, true);
@@ -504,6 +503,27 @@ describe('demo mode', () => {
     assert.equal(browser.ctl.setDemoMode(false), false, 'a browser cannot turn the host\'s demo off');
     assert.ok(browser.seen.output.some((line) => /set on the host computer/.test(line)));
     assert.equal(core.meters.demo, true);
+  });
+
+  it('is remembered by the host window before the host has answered, and refused in a browser', () => {
+    const { ctl } = makeWindow();
+    ctl.hostIsThisComputer = true;
+    assert.equal(ctl.setDemoMode(true), true);
+    assert.equal(ctl.config.demoMode, true);
+    const browser = makeWindow();
+    browser.ctl.hostIsThisComputer = false;
+    assert.equal(browser.ctl.setDemoMode(true), false);
+    assert.equal(browser.ctl.config.demoMode, undefined);
+  });
+
+  it('raw commands are declined on the host\'s demo meters', async () => {
+    const { calls } = connectWindow();
+    const { ctl, seen } = makeWindow({ demoMode: true });
+    await ctl.setupHostPolling();
+    await demoLive(ctl);
+    await ctl.sendRawMeterCommand('demo:steady');
+    assert.ok(seen.status.some((s) => s.key === 'demo:steady' && /not available on the host's demo meters/.test(s.text)));
+    assert.equal(calls.includes('open-serial-port'), false);
   });
 
   it('the host window\'s saved demo mode setting is carried to the host at startup', async () => {

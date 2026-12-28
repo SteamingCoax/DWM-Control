@@ -7,7 +7,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { SimMeter, createSignal, createRng, SIGNAL_PROFILES } = require('../lib/core/sim-meter');
 const helper = require('./helpers/sim-meter');
-const { loadRenderer } = require('./helpers/renderer-harness');
 
 const snap = (meter) => {
   const reply = meter.handle('proto=2 type=cmd cmd=pwr.snap req=1');
@@ -93,6 +92,11 @@ describe('demo signals', () => {
     assert.ok(samples.some((s) => s.inst > 20), 'has bursts');
   });
 
+  it('voice peaks well above its average', () => {
+    const last = run(createSignal('voice', 11), 10_000, 20).slice(-200);
+    assert.ok(Math.max(...last.map((s) => s.peak)) > 1.5 * Math.max(...last.map((s) => s.avg)));
+  });
+
   it('keeps peak at or above inst, and max and min as running extremes', () => {
     for (const profile of SIGNAL_PROFILES) {
       for (const s of run(createSignal(profile, 5), 5000, 37)) {
@@ -110,17 +114,5 @@ describe('demo signals', () => {
     assert.ok(signal._historyLength() <= 1000 / 5 + 2);
     const at = signal.sample(70_000);
     assert.deepEqual(signal.sample(65_000), at);
-  });
-});
-
-describe('demo signals match the desktop demo mode', () => {
-  // renderer/modules/demo.js still carries its own copy until demo mode moves into the
-  // Meter Host; until then the two must not drift apart.
-  it('same readings for the same profile, seed and times', () => {
-    loadRenderer();
-    const P = globalThis.DWMControl.prototype;
-    for (const profile of SIGNAL_PROFILES) {
-      assert.deepEqual(run(createSignal(profile, 9), 4000, 35), run(P._demoCreateSignal(profile, 9), 4000, 35));
-    }
   });
 });

@@ -67,7 +67,7 @@ describe('meter service: finding and connecting', () => {
     assert.deepEqual([...demo.matchAll(/require\('([^']+)'\)/g)].map((m) => m[1]), ['events', './sim-meter']);
   });
 
-  it('keys a meter the way the desktop window does', () => {
+  it('keys a meter by what is stable about it', () => {
     assert.equal(buildMeterKey({ path: '/dev/cu.usbmodem3975356A30331' }), 'usbmodem:3975356A30331');
     assert.equal(buildMeterKey({ path: 'COM7', pnpId: 'USB\\VID_0483&PID_A59C\\3975356A3033' }), 'usbserial:3975356A3033');
     assert.equal(buildMeterKey({ path: 'COM7', pnpId: 'USB\\VID_0483&PID_A59C\\6&1', serialNumber: '3975356A3033' }), 'port:COM7');

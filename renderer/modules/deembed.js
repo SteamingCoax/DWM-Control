@@ -296,7 +296,7 @@
         if (!record || record.connectionState !== 'connected') {
             throw new Error('Connect a meter first');
         }
-        const snapshot = await this.sendApiCommand(key, 'pwr.snap', {}, { timeoutMs: 2000 });
+        const snapshot = await this.sendApiCommand(key, 'pwr.snap');
         const millivolts = Number.parseFloat(String(snapshot.d || '').split(',')[6]);
         if (!Number.isFinite(millivolts)) {
             throw new Error('The meter did not report a detector voltage');

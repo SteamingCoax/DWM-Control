@@ -250,7 +250,7 @@
           timingInput.value = String(this._getGlobalTimingMs());
           return;
         }
-        this._applyGlobalTimingMs(ms, { persist: true, restartTimers: true });
+        this._applyGlobalTimingMs(ms);
       });
     }
 

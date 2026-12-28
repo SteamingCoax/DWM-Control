@@ -12,10 +12,6 @@
  * - headerConnection: Set to true to show the Serial Communication dropdown, false to hide it
  * - Restart the app for changes to take effect
  */
-// USB product IDs (lower-case hex) a DWM V2 presents in normal operation, all under VID 0483:
-// 5740 (ST generic CDC, older firmware) and a59c (assigned by ST to the DWM V2).
-const DWM_V2_APP_PIDS = ['5740', 'a59c'];
-
 class DWMControl {
     constructor() {
         this.selectedHexFile = null;
@@ -27,8 +23,6 @@ class DWMControl {
         this.config = this.loadConfig(); // Load user configuration
         this.meterRegistry = new Map();
         this.activeMeterKey = null;
-        this.discoveryIntervalMs = 2000;
-        this.discoveryTimer = null;
         this._serialListenerAttached = false; // registered once for all meters
         
         // Tab Configuration - Set to false to hide tabs
@@ -82,18 +76,12 @@ class DWMControl {
             this.setupHostPolling();
             console.log('DWM Control: Host polling setup complete');
 
-            this.setupDemoMode();
-            console.log('DWM Control: Demo mode setup complete');
-
             this.setupThemeToggle();
             console.log('DWM Control: Theme toggle setup complete');
             
             this.setupOutputToggle();
             console.log('DWM Control: Output toggle setup complete');
 
-            this.startMeterDiscoveryLoop();
-            console.log('DWM Control: Meter discovery loop started');
-            
             this.appendOutput('Application ready. Use the Control tab to connect to your device.');
             console.log('DWM Control: Initialization complete');
 
@@ -353,17 +341,6 @@ class DWMControl {
         this.attachDeviceControlSerialListener();
     }
 
-    startMeterDiscoveryLoop() {
-        if (this.discoveryTimer) {
-            clearInterval(this.discoveryTimer);
-        }
-
-        this.scanAndSyncMeters({ allowAutoConnect: true });
-        this.discoveryTimer = window.setInterval(() => {
-            this.scanAndSyncMeters({ allowAutoConnect: true });
-        }, this.discoveryIntervalMs);
-    }
-
     parseUsbModemUid(portPath) {
         if (!portPath) {
             return null;
@@ -371,45 +348,6 @@ class DWMControl {
 
         const match = String(portPath).match(/usbmodem([A-Za-z0-9]+)/i);
         return match ? match[1] : null;
-    }
-
-    isMeterPort(port) {
-        // Primary match: the USB product string "DWM V2 ComPort", set by every DWM V2
-        // firmware regardless of PID. Where serialport surfaces it depends on the platform:
-        // Linux embeds it in pnpId (usb-STMicroelectronics_DWM_V2_ComPort_<serial>-if00),
-        // Windows may carry it in friendlyName, and some builds report it in manufacturer.
-        // macOS exposes no product string at all, only VID/PID.
-        const hasProductString = (value) => /dwm[ _]v2/i.test(String(value || ''));
-        if (hasProductString(port?.manufacturer)) return true;
-        if (hasProductString(port?.friendlyName)) return true;
-        if (hasProductString(port?.pnpId)) return true;
-
-        // Secondary: VID 0483 with one of the DWM V2 application PIDs. 5740 is ST's generic
-        // CDC PID used by older firmware; A59C is the PID ST assigned to the DWM V2. VID and
-        // PID must match together so other STM32 CDC devices are not misidentified.
-        const vid = (port?.vendorId || '').toLowerCase().replace(/^0x/, '');
-        const pid = (port?.productId || '').toLowerCase().replace(/^0x/, '');
-        if (vid === '0483' && DWM_V2_APP_PIDS.includes(pid)) return true;
-
-        // Windows fallback when vendorId/productId fields are unpopulated: read them from pnpId.
-        const pnpId = (port?.pnpId || '');
-        if (/VID_0483/i.test(pnpId) && /PID_(5740|A59C)/i.test(pnpId)) return true;
-
-        return false;
-    }
-
-    buildMeterKey(port) {
-        // macOS: use the usbmodem UID from the path
-        const fallbackUid = this.parseUsbModemUid(port?.path);
-        if (fallbackUid) return `usbmodem:${fallbackUid}`;
-
-        // Windows / Linux: prefer the USB serial number from pnpId for a stable key
-        // pnpId format: USB\VID_xxxx&PID_xxxx\SERIAL  (last backslash-separated segment)
-        const pnpId = port?.pnpId || '';
-        const snMatch = pnpId.match(/\\([A-Za-z0-9]+)$/);
-        if (snMatch && snMatch[1].length >= 4) return `usbserial:${snMatch[1]}`;
-
-        return `port:${port?.path || 'unknown'}`;
     }
 
     getMeterRecordByPortPath(portPath) {
@@ -422,11 +360,7 @@ class DWMControl {
         return null;
     }
 
-    upsertMeterRecordFromPort(port) {
-        return this.upsertMeterRecord(this.buildMeterKey(port), port);
-    }
-
-    // key is given separately because a meter the host polls arrives with the host's key.
+    // The key is the host's (lib/core/meter-service.js buildMeterKey).
     upsertMeterRecord(key, port) {
         const existing = this.meterRegistry.get(key) || {};
         const meterPrefs = this.config?.meterCards?.[key] || {};
@@ -494,79 +428,6 @@ class DWMControl {
         }
 
         return nextRecord;
-    }
-
-    removeMissingMeterRecords(activeKeys) {
-        for (const [key, record] of this.meterRegistry.entries()) {
-            // Demo meters (demo.js) have no serial port and are never in the port list.
-            if (record.isDemo) continue;
-            // Keep the card while the meter is in DFU mode for an in-card firmware update.
-            if (this.isMeterHeldForFirmwareUpdate?.(record)) continue;
-            if (!activeKeys.has(key)) {
-                if (record.connectionState === 'connected') {
-                    this.stopMeterMonitoring(key, true);
-                }
-                if (this.activeMeterKey === key) {
-                    this.activeMeterKey = null;
-                }
-                this.meterRegistry.delete(key);
-                this.appendOutput(`Meter removed: ${record.portPath}`);
-            }
-        }
-    }
-
-    choosePreferredMeterForAutoConnect() {
-        if (!Array.isArray(this.config.meterCardOrder) || this.config.meterCardOrder.length === 0) {
-            return null;
-        }
-
-        for (const key of this.config.meterCardOrder) {
-            const record = this.meterRegistry.get(key);
-            if (record && record.connectionState === 'available') {
-                return record;
-            }
-        }
-
-        return null;
-    }
-
-    async scanAndSyncMeters(options = {}) {
-        const allowAutoConnect = options.allowAutoConnect !== false;
-
-        try {
-            const result = await window.electronAPI.getSerialPorts();
-            if (!result.success) {
-                return;
-            }
-            // The host took over the polling while the list was on its way (host-meters.js).
-            if (this.hostPollingMode === 'host') return;
-
-            const meterPorts = (result.ports || []).filter((port) => this.isMeterPort(port));
-            const activeKeys = new Set();
-
-            meterPorts.forEach((port) => {
-                const record = this.upsertMeterRecordFromPort(port);
-                activeKeys.add(record.key);
-                // Only reset to 'available' if not currently connected, manually disconnected, or flagged as not-configured
-                if (record.connectionState !== 'connected' && record.connectionState !== 'disconnected' && record.connectionState !== 'not-configured' && record.connectionState !== 'updating') {
-                    record.connectionState = 'available';
-                }
-            });
-
-            this.removeMissingMeterRecords(activeKeys);
-            this.refreshMeterBoard();
-
-            if (allowAutoConnect) {
-                for (const record of this.meterRegistry.values()) {
-                    if (this.hostPollingMode === 'host') return;
-                    if (record.connectionState === 'available') {
-                        await this.connectMeter(record.key, { autoConnect: true });
-                    }
-                }
-            }
-        } catch (error) {
-            this.appendOutput(`Meter discovery error: ${error.message}`);
-        }
     }
 
     setupThemeToggle() {

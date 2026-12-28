@@ -1,16 +1,15 @@
 'use strict';
 // lib/core/demo-meter.js: the pretend meters the Meter Host shows in demo mode.
-const { describe, it, before } = require('node:test');
+const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const dwmCore = require('dwm-core');
 const { DemoMeter, DemoConnection, DEMO_METERS, DEMO_COMMANDS } = require('../lib/core/demo-meter');
 const { parseFrame } = require('../lib/core/sim-meter');
-const { loadRenderer } = require('./helpers/renderer-harness');
 
 const ask = (meter, text) => parseFrame(meter.handle(`proto=2 type=cmd cmd=${text}`));
 
 describe('demo meter', () => {
-  it('there are two, keyed as the desktop window\'s demo meters are', () => {
+  it('there are two, with fixed keys', () => {
     assert.deepEqual(DEMO_METERS.map((d) => [d.key, d.profile]), [['demo:steady', 'steady'], ['demo:voice', 'voice']]);
     assert.ok(DEMO_METERS.every((d) => /^[A-Za-z0-9_]{1,20}$/.test(d.name)), 'names are ones a meter would accept');
   });
@@ -24,6 +23,7 @@ describe('demo meter', () => {
     assert.equal(ask(meter, 'cfg.set req=1 key=bright val=11').code, 'ERR_VALUE_RANGE');
     assert.equal(ask(meter, 'cfg.set req=1 key=eval val=50').code, 'ERR_MISSING_KEY');
     assert.equal(ask(meter, 'sys.nset req=1 name=bad-name!').code, 'ERR_SETTING_REJECTED');
+    assert.match(ask(meter, 'sys.fw req=1').fver, /\d+\.\d+\.\d+-demo/, 'a version the update check can read');
     assert.deepEqual(ask(meter, 'sys.cmds req=1').cmds.split(','), DEMO_COMMANDS);
   });
 
@@ -52,37 +52,6 @@ describe('demo meter', () => {
       seen.add(inst);
     }
     assert.ok(seen.size > 5);
-  });
-});
-
-describe('demo meter matches the desktop window\'s demo mode', () => {
-  let P;
-  before(() => {
-    loadRenderer();
-    P = globalThis.DWMControl.prototype;
-  });
-
-  // The older copy answers with an object; this one with a line. Same fields either way.
-  it('same answers to the same commands, in the same order', () => {
-    const now = { t: 0 };
-    const host = new DemoMeter({ profile: 'voice', seed: 9, uid: 'DEMO000000000000000VOICE', name: 'Demo Voice', now: () => now.t });
-    const model = P._demoCreateModel('voice', 9);
-    const script = [
-      ['sys.id', {}], ['sys.fw', {}], ['sys.cmds', {}], ['pwr.info', {}], ['cfg.elems', {}],
-      ['cfg.set', { key: 'eval', elem: '3', val: '500' }], ['cfg.set', { key: 'etype', elem: '3', val: '100ua' }],
-      ['cfg.set', { key: 'elem', val: '3' }], ['cfg.set', { key: 'range', val: '2' }], ['cfg.set', { key: 'avgw', val: '0.5' }],
-      ['cfg.get', { key: 'eval', elem: '3' }], ['cfg.get', { key: 'bright' }], ['cfg.elem', { elem: '3' }],
-      ['pwr.snap', {}], ['pwr.get', { met: 'peak' }], ['pwr.get', { met: 'pvolt' }], ['sys.nset', { name: 'Tower' }], ['sys.nget', {}],
-    ];
-    for (const [cmd, fields] of script) {
-      now.t += 137;
-      const fieldText = Object.entries(fields).map(([k, v]) => ` ${k}=${v}`).join('');
-      const mine = parseFrame(host.handle(`proto=2 type=cmd cmd=${cmd} req=1${fieldText}`));
-      const theirs = P._demoResponseFor(model, cmd, fields, now.t);
-      for (const [key, value] of Object.entries(theirs)) {
-        assert.equal(mine[key], String(value).replace(/ /g, '_'), `${cmd} ${key}`);
-      }
-    }
   });
 });
 
