@@ -401,3 +401,155 @@ describe('meter service: what viewers may ask for', () => {
     assert.equal(service.get('port:/dev/nope'), null);
   });
 });
+
+describe('meter service: timing', () => {
+  const snaps = (meter) => meter.frames.filter((f) => f.cmd === 'pwr.snap').length;
+
+  it('slowing the rate down really slows the traffic, however often it is changed', async () => {
+    const meter = setup();
+    service.start();
+    await connected();
+    for (let i = 0; i < 20; i += 1) { service.setRate(i % 2 ? 10 : 15); await sleep(3); }
+    service.setRate(2000);
+    await sleep(60);
+    const from = snaps(meter);
+    await sleep(400);
+    assert.ok(snaps(meter) - from <= 1, `${snaps(meter) - from} readings in 400 ms at one every 2 s`);
+  });
+
+  it('speeding the rate up does not wait out the old interval', async () => {
+    const meter = setup([{ path: A }], { rateMs: 2000 });
+    service.start();
+    await connected();
+    await sleep(50);
+    const from = snaps(meter);
+    service.setRate(10);
+    await sleep(200);
+    assert.ok(snaps(meter) - from >= 5);
+  });
+
+  it('a meter that is slow to answer does not hold up finding another', async () => {
+    setup([{ path: A }, { path: B, name: 'second' }], { probeTimeoutMs: 600, timeoutMs: 600 });
+    meters[0].silent = true;
+    service.start();
+    await connected(KEY_B);
+    assert.notEqual(service.get(KEY_A).state, 'connected');
+    const started = Date.now();
+    await service.stop();
+    assert.ok(Date.now() - started < 400, `stop took ${Date.now() - started} ms`);
+    assert.equal(manager.isOpen(A), false);
+  });
+
+  it('a port that drops during the first probe is tried again, not written off', async () => {
+    const meter = setup([{ path: A }], { probeTimeoutMs: 300 });
+    meter.silent = true;
+    service.start();
+    await until(() => meter.frames.length >= 1, 'the probe to start');
+    manager.openPorts.delete(A);
+    manager.emit('close', { portPath: A }); // rebooting: closed, still listed
+    meter.silent = false;
+    const view = await connected();
+    assert.equal(view.state, 'connected');
+  });
+
+  it('a meter that worked and then went quiet is tried again when it answers', async () => {
+    const meter = setup();
+    service.start();
+    await connected();
+    meter.silent = true;
+    await until(() => service.get(KEY_A).state !== 'connected', 'the service to notice', 4000);
+    await sleep(300); // long enough for a failed probe
+    assert.notEqual(service.get(KEY_A).state, 'not-configured');
+    meter.silent = false;
+    await until(() => service.get(KEY_A).state === 'connected', 'a reconnect', 4000);
+  });
+
+  it('asks a meter that never answered again after a while', async () => {
+    const meter = setup([{ path: A }], { notConfiguredRetryMs: 150 });
+    meter.silent = true;
+    service.start();
+    await until(() => service.get(KEY_A)?.state === 'not-configured', 'not-configured');
+    meter.silent = false;
+    await connected();
+  });
+
+  it('release during a connect still lets go of the port', async () => {
+    const meter = setup();
+    meter.replyDelayMs = 40;
+    service.start();
+    await until(() => service.get(KEY_A)?.state === 'connecting', 'connecting');
+    await service.release(KEY_A);
+    await sleep(150);
+    assert.equal(service.get(KEY_A).state, 'released');
+    assert.equal(manager.isOpen(A), false);
+    assert.equal(hub.isOpenFor('meter-service', A), false);
+  });
+
+  it('disconnect during a connect wins, and connect during a disconnect wins', async () => {
+    const meter = setup();
+    meter.replyDelayMs = 30;
+    service.start();
+    await until(() => service.get(KEY_A)?.state === 'connecting', 'connecting');
+    await service.disconnect(KEY_A);
+    await sleep(150);
+    assert.equal(service.get(KEY_A).state, 'disconnected');
+    assert.equal(manager.isOpen(A), false);
+    meter.replyDelayMs = 2;
+    await service.connect(KEY_A);
+    await connected();
+    const leaving = service.disconnect(KEY_A);
+    const back = service.connect(KEY_A);
+    await Promise.all([leaving, back]);
+    await connected();
+    assert.equal(manager.openCount.get(A) >= 2, true);
+  });
+
+  it('release waits for a close already under way', async () => {
+    const meter = setup();
+    service.start();
+    await connected();
+    const realClose = hub.close.bind(hub);
+    hub.close = async (...args) => { await sleep(80); return realClose(...args); };
+    meter.silent = true;
+    await until(() => service.get(KEY_A).state === 'available', 'the dead connection to be dropped', 4000);
+    await service.release(KEY_A);
+    assert.equal(manager.isOpen(A), false, 'the port is closed by the time release returns');
+    hub.close = realClose;
+  });
+
+  it('turning it off and straight back on leaves a working service', async () => {
+    setup();
+    service.start();
+    await connected();
+    const stopping = service.stop();
+    const again = service.stop();
+    const starting = service.start();
+    await Promise.all([stopping, again, starting]);
+    assert.equal(service.running, true);
+    assert.equal(hub.hasClient('meter-service'), true);
+    await connected();
+  });
+
+  it('forgets an error once the meter answers again', async () => {
+    const meter = setup([{ path: A }], { failuresBeforeReconnect: 50 });
+    service.start();
+    await connected();
+    meter.silent = true;
+    await until(() => service.get(KEY_A).lastError, 'a missed poll', 2000);
+    meter.silent = false;
+    await until(() => service.get(KEY_A).lastError === null, 'the error to clear', 2000);
+    assert.equal(service.get(KEY_A).state, 'connected');
+  });
+
+  it('a listener that throws does not break polling', async () => {
+    const meter = setup();
+    service.on('reading', () => { throw new Error('viewer bug'); });
+    service.start();
+    await connected();
+    const opens = manager.openCount.get(A);
+    const from = snaps(meter);
+    await sleep(200);
+    assert.ok(snaps(meter) - from >= 5);
+    assert.equal(manager.openCount.get(A), opens, 'no reconnect');
+  });
+});
