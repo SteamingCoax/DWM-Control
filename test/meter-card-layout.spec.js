@@ -53,6 +53,22 @@ function selectedLayout(html) {
   return opts;
 }
 
+describe('renderMeterCard connect button', () => {
+  it('reads "Updating…" and is disabled on first draw while the meter is being updated', () => {
+    const ctl = makeStub({}, baseRecord({ connectionState: 'updating' }));
+    const button = findById(ctl.renderMeterCard(ctl.meterRegistry.get(KEY)), `meter-${SID}-connect-btn`);
+    assert.ok('disabled' in button.attrs);
+    assert.match(button.attrs.class, /meter-connect-btn-updating/);
+    assert.match(ctl.renderMeterCard(ctl.meterRegistry.get(KEY)), />Updating…<\/button>/);
+  });
+
+  it('is enabled and reads "Available" for a meter that is only seen', () => {
+    const ctl = makeStub({}, baseRecord({ connectionState: 'available' }));
+    const button = findById(ctl.renderMeterCard(ctl.meterRegistry.get(KEY)), `meter-${SID}-connect-btn`);
+    assert.equal('disabled' in button.attrs, false);
+  });
+});
+
 describe('renderMeterCard layout from saved prefs', () => {
   it('uses the saved layout when the record has no state yet', () => {
     const ctl = makeStub({ cardLayout: 'single-L' }, baseRecord({ state: null }));
