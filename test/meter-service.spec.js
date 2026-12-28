@@ -640,11 +640,11 @@ describe('meter service: firmware update hand-over', () => {
   });
 
   it('carries on with a meter that never left for update mode', async () => {
-    const meter = setup([{ path: A }], { dfuReturnMs: 150 });
+    const meter = setup([{ path: A }], { dfuReturnMs: 400 });
     service.start();
     await connected();
     await service.enterDfu(KEY_A);
-    await sleep(60);
+    // Checked at once: a slow machine (Windows CI) can use up any fixed wait before the return.
     assert.equal(service.get(KEY_A).state, 'released');
     const frames = meter.frames.length;
     await connected();
@@ -652,12 +652,11 @@ describe('meter service: firmware update hand-over', () => {
   });
 
   it('drops a meter that left for update mode and did not come back, and finds it again if it does', async () => {
-    setup([{ path: A }], { dfuGoneMs: 120 });
+    setup([{ path: A }], { dfuGoneMs: 400 });
     service.start();
     await connected();
     await service.enterDfu(KEY_A);
     manager.unplug(A);
-    await sleep(60);
     assert.equal(service.get(KEY_A).state, 'released');
     await until(() => service.get(KEY_A) === null, 'the absent meter to be dropped');
     manager.replug(A);
