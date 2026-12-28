@@ -219,6 +219,26 @@ describe('desktop app', { skip: enabled ? false : 'set DWM_E2E_DESKTOP=1 (needs 
     await win.click('#settings-tab-network');
   });
 
+  it('lets the owner hand the polling to this computer, and take it back', async () => {
+    await win.click('#settings-tab-control');
+    const box = win.locator('#control-host-polling');
+    await box.waitFor({ state: 'visible' });
+    assert.equal(await box.isDisabled(), false, 'the host computer\'s own window can change it');
+    assert.equal(await box.isChecked(), false, 'off by default');
+    assert.equal(await win.evaluate(() => window.dwm.hostPollingMode), 'local');
+
+    await box.check();
+    await win.waitForFunction(() => window.dwm.hostPollingMode === 'host', null, { timeout: 10000 });
+    const subscribed = await win.evaluate(() => window.electronAPI.metersSubscribe());
+    assert.equal(subscribed.enabled, true);
+    assert.ok(Array.isArray(subscribed.meters));
+
+    await box.uncheck();
+    await win.waitForFunction(() => window.dwm.hostPollingMode === 'local', null, { timeout: 10000 });
+    assert.equal((await win.evaluate(() => window.electronAPI.metersSubscribe())).enabled, false);
+    await win.click('#settings-tab-network');
+  });
+
   it('stops serving the moment the owner turns it off, and reported no errors throughout', async () => {
     await win.uncheck('#network-enabled');
     await win.locator('#network-status', { hasText: 'Network access is off.' }).waitFor();

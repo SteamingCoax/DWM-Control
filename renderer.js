@@ -79,6 +79,9 @@ class DWMControl {
             this.setupSettingsDialog();
             console.log('DWM Control: Settings dialog setup complete');
 
+            this.setupHostPolling();
+            console.log('DWM Control: Host polling setup complete');
+
             this.setupDemoMode();
             console.log('DWM Control: Demo mode setup complete');
 
@@ -420,7 +423,11 @@ class DWMControl {
     }
 
     upsertMeterRecordFromPort(port) {
-        const key = this.buildMeterKey(port);
+        return this.upsertMeterRecord(this.buildMeterKey(port), port);
+    }
+
+    // key is given separately because a meter the host polls arrives with the host's key.
+    upsertMeterRecord(key, port) {
         const existing = this.meterRegistry.get(key) || {};
         const meterPrefs = this.config?.meterCards?.[key] || {};
         const existingState = existing.state || null;
@@ -531,6 +538,8 @@ class DWMControl {
             if (!result.success) {
                 return;
             }
+            // The host took over the polling while the list was on its way (host-meters.js).
+            if (this.hostPollingMode === 'host') return;
 
             const meterPorts = (result.ports || []).filter((port) => this.isMeterPort(port));
             const activeKeys = new Set();
@@ -549,6 +558,7 @@ class DWMControl {
 
             if (allowAutoConnect) {
                 for (const record of this.meterRegistry.values()) {
+                    if (this.hostPollingMode === 'host') return;
                     if (record.connectionState === 'available') {
                         await this.connectMeter(record.key, { autoConnect: true });
                     }

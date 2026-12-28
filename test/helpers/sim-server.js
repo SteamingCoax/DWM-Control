@@ -79,6 +79,8 @@ async function startSimServer(options = {}) {
     app: createRemoteApp(core, { staticRoot: ROOT, version: '0.0.0-test' }), dataDir, hostName: 'sim-host',
     log: (m) => logs.push(m), serverOptions: options.serverOptions,
   });
+  // hostPolling: this simulated host polls its meters itself and browsers watch.
+  if (options.hostPolling) await core.setHostPolling(true);
   await service.init();
   if (!service.server) throw new Error(`sim server did not start: ${service.lastError}`);
 

@@ -870,6 +870,7 @@
             accessibility: this.normalizeAccessibility(cfg.accessibility),
             updateChannel: normalizeUpdateChannel(cfg.updateChannel),
             demoMode: cfg.demoMode === true,
+            hostPolling: cfg.hostPolling === true,
         };
     };
 
@@ -917,6 +918,7 @@
             accessibility: { ...A11Y_DEFAULTS },
             updateChannel: null,
             demoMode: false,
+            hostPolling: false,
         };
 
         try {

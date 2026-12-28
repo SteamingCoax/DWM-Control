@@ -301,6 +301,16 @@ const localContext = {
   send: sendToWindow,
 };
 
+// Whether this computer polls its meters itself (the Meter Host poller) is the host's
+// own choice: only this window can change it.
+ipcMain.handle('meters-set-enabled', async (_event, on) => {
+  try {
+    return { success: true, enabled: await getCore().setHostPolling(on === true) };
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
+});
+
 // Channels the window shares with network clients; lib/core/app-core.js implements them.
 const SHARED_CHANNELS = [
   'check-winusb-driver', 'get-dfu-devices', 'upload-firmware', 'get-file-stats',

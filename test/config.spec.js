@@ -85,6 +85,7 @@ describe('loadConfig / saveConfig round trip', () => {
       globalDebugLoggingEnabled: true,
       updateChannel: 'beta',
       demoMode: true,
+      hostPolling: true,
       deembedPowerUnit: 'dBm',
       deembedVoltageMode: 'auto',
       deembedPowerRating: 100,
