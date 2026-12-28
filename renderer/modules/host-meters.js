@@ -18,6 +18,8 @@
 
     const POWER_METRICS = ['inst', 'avg', 'peak', 'max', 'min', 'dev'];
     const BACKFILL_MS = 5 * 60 * 1000;   // the longest history window a card offers
+    const FRESH_CHECK_MS = 5000;         // how often this window checks it is still hearing from the host
+    const RESYNC_MS = 60000;             // ...and how long it goes without asking for the whole picture again
     const ANSWER_TIMEOUT_MS = 5000;      // how long start-up waits to hear who polls before polling itself
     const CARD_STATE = {
         connected: 'connected',
@@ -325,7 +327,10 @@
         }
         if (was === target) return;
 
-        if (was === 'connected') this.stopMeterMonitoring?.(key, true);
+        if (was === 'connected') {
+            this.stopMeterMonitoring?.(key, true);
+            this._hostCloseRawPort(record); // a raw-command port of this window's own goes with the connection
+        }
         record.connectionState = target;
         if (target === 'disconnected') {
             record.hostReading = null;
@@ -344,6 +349,7 @@
     P._hostSyncMeters = function(list, history = {}) {
         const views = (Array.isArray(list) ? list : []).filter(v => v && typeof v.key === 'string');
         const seen = new Set(views.map(v => v.key));
+        let changed = false;
 
         for (const [key, record] of [...this.meterRegistry]) {
             if (!record.isHosted || seen.has(key)) continue;
@@ -351,6 +357,7 @@
             if (record.connectionState === 'connected') this.stopMeterMonitoring?.(key, true);
             this._hostCloseRawPort(record);
             this.meterRegistry.delete(key);
+            changed = true;
             this.appendOutput?.(`Meter removed: ${record.portPath}`);
         }
 
@@ -358,9 +365,11 @@
         for (const view of views) {
             if (this.meterRegistry.has(view.key)) continue;
             this._hostNewRecord(view);
+            changed = true;
         }
         this._hostFixActive();
-        this.refreshMeterBoard?.();
+        // Only when the set of cards changed: redrawing the board disturbs whoever is using it.
+        if (changed) this.refreshMeterBoard?.();
         for (const view of views) this._hostApplyView(view, { history: history[view.key], deferBoard: true });
     };
 
@@ -368,6 +377,7 @@
         const record = this.meterRegistry.get(key);
         if (!record?.isHosted || !reading) return;
         record.hostReading = reading;
+        record._hostHeardAt = Date.now();
         if (record.connectionState !== 'connected' || !record.state?.monitorActive) return;
         this._hostRender(key);
     };
@@ -409,26 +419,28 @@
     };
 
     // The host polls: let go of any meter this window had opened itself, then show the host's.
+    // Nothing is waited for until the host's list is on screen, so no event from the host
+    // can arrive half-way through and be lost or applied out of order.
     P._hostEnter = async function(snapshot) {
+        const entering = this.hostPollingMode !== 'host';
+        // Read before the host's rate is applied (which, on the host computer, saves it).
+        const saved = Number.parseInt(this.config?.globalSampleIntervalMs, 10);
+        this.hostPollingMode = 'host';
         for (const [key, record] of [...this.meterRegistry]) {
             if (record.isDemo || record.isHosted) continue;
             this.stopMeterMonitoring?.(key, true);
-            if (record.connectionState === 'connected') {
-                try { await api().closeSerialPort(record.portPath); } catch (_) { /* already closed */ }
-            }
+            if (record.connectionState === 'connected') this._hostCloseOwnPort(record.portPath);
             this.meterRegistry.delete(key);
         }
         // Demo meters belong to the host in this mode; this window's own are put away.
         this._demoStop?.();
-        const entering = this.hostPollingMode !== 'host';
-        this.hostPollingMode = 'host';
         this._hostDemo = snapshot.demo === true;
         this._hostApplyRate(snapshot.rateMs);
         this._hostSyncMeters(snapshot.meters, snapshot.history || {});
+        this._hostSyncedAt = Date.now();
         if (entering) this.appendOutput?.('Meters are polled by the host computer; this window is watching.');
 
         // The host computer's own window carries its saved refresh rate across restarts.
-        const saved = Number.parseInt(this.config?.globalSampleIntervalMs, 10);
         if (entering && this.hostIsThisComputer && Number.isFinite(saved) && saved >= 10 && saved <= 2000 && saved !== snapshot.rateMs) {
             try { await api().metersSetRate(saved); } catch (_) { /* keeps the host's rate */ }
         }
@@ -437,6 +449,10 @@
         if (entering && this.hostIsThisComputer && wantDemo !== this._hostDemo && typeof api().metersSetDemo === 'function') {
             try { await api().metersSetDemo(wantDemo); } catch (_) { /* stays as the host has it */ }
         }
+    };
+
+    P._hostCloseOwnPort = function(portPath) {
+        try { Promise.resolve(api().closeSerialPort?.(portPath)).catch(() => {}); } catch (_) { /* already closed */ }
     };
 
     // This window polls, as it always has.
@@ -462,10 +478,18 @@
         if (was !== 'local') this.scanAndSyncMeters?.({ allowAutoConnect: true });
     };
 
-    P._hostSubscribe = async function() {
-        const res = await api().metersSubscribe({ historyMs: BACKFILL_MS });
+    // options.resync: a check that this window still agrees with the host (no history wanted).
+    P._hostSubscribe = async function(options = {}) {
+        let res;
+        for (let attempt = 0; attempt < 5; attempt += 1) {
+            // The host may switch polling on or off while the answer is on its way; an
+            // answer older than that news is asked for again rather than believed.
+            const news = this._hostNews || 0;
+            res = await api().metersSubscribe({ historyMs: options.resync ? 1 : BACKFILL_MS });
+            if ((this._hostNews || 0) === news) break;
+        }
         if (res && res.success && res.enabled) await this._hostEnter(res);
-        else this._hostLeave();
+        else if (!options.resync || this._hostActive()) this._hostLeave();
         this._hostSyncSetting();
         return this._hostActive();
     };
@@ -473,6 +497,7 @@
     P._hostOnEvent = function(event) {
         if (!event || typeof event !== 'object') return;
         if (event.type === 'enabled') {
+            this._hostNews = (this._hostNews || 0) + 1;
             if (event.enabled) this._hostSubscribe().catch(error => this.appendOutput?.(`Could not follow the host: ${error.message}`));
             else this._hostLeave();
             return;
@@ -489,6 +514,19 @@
                 break;
             default: break;
         }
+    };
+
+    P._hostCheckFresh = function(now = Date.now()) {
+        if (!this._hostActive() || this._hostResyncing) return false;
+        const quietMs = Math.max(FRESH_CHECK_MS, (this._hostRateMs || 0) * 5);
+        const quiet = this._hostRecords().some(r => r.connectionState === 'connected'
+            && now - (r._hostHeardAt || this._hostSyncedAt || now) > quietMs);
+        if (!quiet && now - (this._hostSyncedAt || now) < RESYNC_MS) return false;
+        this._hostResyncing = true;
+        this._hostSubscribe({ resync: true })
+            .catch(() => {})
+            .finally(() => { this._hostResyncing = false; this._hostSyncedAt = Date.now(); });
+        return true;
     };
 
     // Called once at startup, before meter discovery starts.
@@ -515,6 +553,12 @@
             this.hostIsThisComputer = Boolean(res && res.success);
             return this._hostSubscribe();
         });
+        // Events can be lost (a browser that was out of reach for a while). A meter that
+        // should be reading and has gone quiet, or a minute without a check, means ask again.
+        if (!this._hostFreshTimer) {
+            this._hostFreshTimer = setInterval(() => this._hostCheckFresh(), FRESH_CHECK_MS);
+            this._hostFreshTimer.unref?.();
+        }
         this._hostReady = Promise.race([answer, timeout])
             .finally(() => clearTimeout(timer))
             .catch(error => {
@@ -531,6 +575,13 @@
         if (!this.config) this.config = {};
         const a = api();
         if (typeof a.metersSetEnabled !== 'function') return false;
+        // Changing who polls rebuilds every card, which would lose a running update's progress.
+        const updating = this.isUploading === true || [...this.meterRegistry.values()].some(r => this._fwIsRunning?.(r));
+        if (updating) {
+            this.appendOutput?.('A firmware update is running. Change who polls the meters when it has finished.');
+            this._hostSyncSetting();
+            return false;
+        }
         const res = await a.metersSetEnabled(want);
         if (!res || !res.success) {
             this.appendOutput?.(res?.error || 'Could not change who polls the meters.');
@@ -611,7 +662,16 @@
 
     const origConnect = P.connectMeter;
     P.connectMeter = async function(key, options) {
-        if (!this.meterRegistry.get(key)?.isHosted) return origConnect.call(this, key, options);
+        const record = this.meterRegistry.get(key);
+        if (!record?.isHosted) {
+            const result = await origConnect.call(this, key, options);
+            // The host took over the polling while this connect was under way: the port it
+            // opened is not wanted any more.
+            if (record && !record.isDemo && this._hostActive() && this.meterRegistry.get(key) !== record) {
+                this._hostCloseOwnPort(record.portPath);
+            }
+            return result;
+        }
         if (options?.autoConnect) return undefined; // the host connects by itself
         return this._hostAsk(key, () => api().meterConnect(key));
     };
@@ -637,6 +697,10 @@
     const origRaw = P.sendRawMeterCommand;
     P.sendRawMeterCommand = async function(key) {
         const record = this.meterRegistry.get(key);
+        if (record?.isHostedDemo) {
+            this.setMeterStatus(key, 'Raw commands are not available on the host\'s demo meters.', 'warning');
+            return undefined;
+        }
         if (record?.isHosted && record.connectionState === 'connected' && !record._hostRawOpen) {
             const opened = await api().openSerialPort(record.portPath, 115200);
             if (!opened || !opened.success) {

@@ -538,6 +538,8 @@ class DWMControl {
             if (!result.success) {
                 return;
             }
+            // The host took over the polling while the list was on its way (host-meters.js).
+            if (this.hostPollingMode === 'host') return;
 
             const meterPorts = (result.ports || []).filter((port) => this.isMeterPort(port));
             const activeKeys = new Set();
@@ -556,6 +558,7 @@ class DWMControl {
 
             if (allowAutoConnect) {
                 for (const record of this.meterRegistry.values()) {
+                    if (this.hostPollingMode === 'host') return;
                     if (record.connectionState === 'available') {
                         await this.connectMeter(record.key, { autoConnect: true });
                     }
