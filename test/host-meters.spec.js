@@ -588,9 +588,10 @@ describe('host polling: staying in step with the host', () => {
     await until(() => ctl.hostPollingMode === 'host', 'host mode');
     release();
     await bothLive(ctl);
-    await sleep(150);
-    assert.ok(opened >= 1, 'the late connect did open a port');
-    assert.equal(core.hub.isOpenFor('local', A), false);
+    await until(() => opened >= 1, 'the late connect to open its port');
+    await until(() => !core.hub.isOpenFor('local', A) && !core.hub.isOpenFor('local', B), 'the window to give the port back');
+    await sleep(100);
+    assert.equal(core.hub.isOpenFor('local', A), false, 'and it stays given back');
     assert.equal(core.hub.isOpenFor('local', B), false);
     assert.deepEqual([...ctl.meterRegistry.values()].map((r) => r.isHosted), [true, true]);
   });
