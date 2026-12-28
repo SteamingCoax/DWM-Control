@@ -186,7 +186,7 @@ describe('desktop app', { skip: enabled ? false : 'set DWM_E2E_DESKTOP=1 (needs 
   });
 
   it('still runs the rest of the app: demo meters, every tab, the firmware device check', async () => {
-    // Demo mode gives two meters without hardware; they go through the same cards, gauges and polling.
+    // Demo mode gives two meters without hardware; they come from the host and go through the same cards and gauges.
     await win.click('#settings-tab-general');
     await win.check('#general-demo-mode');
     await win.keyboard.press('Escape');
@@ -219,24 +219,14 @@ describe('desktop app', { skip: enabled ? false : 'set DWM_E2E_DESKTOP=1 (needs 
     await win.click('#settings-tab-network');
   });
 
-  it('lets the owner hand the polling to this computer, and take it back', async () => {
-    await win.click('#settings-tab-control');
-    const box = win.locator('#control-host-polling');
-    await box.waitFor({ state: 'visible' });
-    assert.equal(await box.isDisabled(), false, 'the host computer\'s own window can change it');
-    assert.equal(await box.isChecked(), true, 'on by default');
-    assert.equal(await win.evaluate(() => window.dwm.hostPollingMode), 'host');
+  it('reads the meters in the main process, with nothing to switch on', async () => {
+    assert.deepEqual(await win.evaluate(() => [window.dwm._hostActive(), window.dwm.hostIsThisComputer]), [true, true]);
     const subscribed = await win.evaluate(() => window.electronAPI.metersSubscribe());
     assert.equal(subscribed.enabled, true);
     assert.ok(Array.isArray(subscribed.meters));
-
-    await box.uncheck();
-    await win.waitForFunction(() => window.dwm.hostPollingMode === 'local', null, { timeout: 10000 });
-    assert.equal((await win.evaluate(() => window.electronAPI.metersSubscribe())).enabled, false);
-
-    await box.check();
-    await win.waitForFunction(() => window.dwm.hostPollingMode === 'host', null, { timeout: 10000 });
-    assert.equal((await win.evaluate(() => window.electronAPI.metersSubscribe())).enabled, true);
+    await win.click('#settings-tab-control');
+    await win.locator('#global-timing-ms').waitFor({ state: 'visible' });
+    assert.equal(await win.locator('#control-host-polling').count(), 0);
     await win.click('#settings-tab-network');
   });
 

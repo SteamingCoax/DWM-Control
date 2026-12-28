@@ -15,6 +15,8 @@ const HEX = Buffer.from(':020000040800F2\n:0400000001020304F2\n:00000001FF\n');
 const PORT_A = '/dev/ttyACM0';
 const frame = (cmd, req, extra = '') => `proto=2 type=cmd cmd=${cmd} req=${req}${extra ? ' ' + extra : ''}\r\n`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// The host keeps its own hold on every meter, so what a tab holds is asked of the hub.
+const holds = (s, tab, port = PORT_A) => s.core.hub.isOpenFor(`web:${tab.clientId}`, port);
 const FAST = { limits: { loginFailDelayMs: 0 } };
 
 describe('before signing in', () => {
@@ -337,7 +339,8 @@ describe('remote calls', () => {
     assert.equal(s.sim.serialManager.openCount.get(PORT_A), 1);
 
     assert.deepEqual(await browser.rpc('close-serial-port', { portPath: PORT_A }), { success: true });
-    assert.ok(s.sim.serialManager.isOpen(PORT_A), 'still open for the other browser');
+    assert.equal(holds(s, browser), false);
+    assert.ok(holds(s, other), 'still open for the other browser');
     other.closeEvents();
   });
 
@@ -351,6 +354,8 @@ describe('remote calls', () => {
   });
 
   it('survives hostile arguments', async () => {
+    await s.core.setHostPolling(false); // so anything that reaches a meter came from the browser
+    s.meters[0].raw.length = 0;
     await browser.rpc('open-serial-port', { portPath: PORT_A });
     const hostile = [null, 42, 'str', [], [[]], { portPath: { toString: 1 } }, { portPath: PORT_A, data: { length: 3 } },
       { portPath: PORT_A, data: 12345 }, { portPath: ['a'], data: 'x' }, { __proto__: { portPath: PORT_A } }];
@@ -440,7 +445,7 @@ describe('remote calls', () => {
       assert.equal((await second.post('/api/rpc/get-serial-ports', { args: [] })).status, 200);
       assert.equal(web.clients.has(`web:${gone[0].clientId}`), false);
       await second.openEvents();
-      await waitFor(() => !s.sim.serialManager.isOpen(PORT_A)); // and what the departed tabs held open was let go
+      await waitFor(() => gone.every((tab) => !holds(s, tab))); // and what the departed tabs held open was let go
 
       const third = browser.tab();                 // now every place belongs to a connected tab
       assert.equal((await third.post('/api/rpc/get-serial-ports', { args: [] })).status, 503);
@@ -461,11 +466,11 @@ describe('remote calls', () => {
   it('releases a tab\'s meters after it has been gone for a while', async () => {
     await browser.openEvents();
     await browser.rpc('open-serial-port', { portPath: PORT_A });
-    assert.ok(s.sim.serialManager.isOpen(PORT_A));
+    assert.ok(holds(s, browser));
     browser.closeEvents();
     await sleep(40);
-    assert.ok(s.sim.serialManager.isOpen(PORT_A), 'a brief disconnect changes nothing');
-    await waitFor(() => !s.sim.serialManager.isOpen(PORT_A), 1000, 'port release');
+    assert.ok(holds(s, browser), 'a brief disconnect changes nothing');
+    await waitFor(() => !holds(s, browser), 1000, 'port release');
     assert.equal(s.service.server.clients.size, 0);
   });
 
@@ -484,7 +489,7 @@ describe('remote calls', () => {
     assert.equal(again.data.epoch, first.data.epoch, 'the server still knows this tab');
     await waitFor(() => browser.serialLines().length === 1);
     assert.match(browser.serialLines()[0], /cmd=sys\.fw req=2 /);
-    assert.ok(s.sim.serialManager.isOpen(PORT_A));
+    assert.ok(holds(s, browser));
     assert.equal(s.sim.serialManager.openCount.get(PORT_A), 1);
   });
 
@@ -500,7 +505,7 @@ describe('remote calls', () => {
     await browser.openEvents();
     await browser.rpc('open-serial-port', { portPath: PORT_A });
     await browser.post('/api/logout', '');
-    await waitFor(() => !s.sim.serialManager.isOpen(PORT_A), 1000, 'port release');
+    await waitFor(() => !holds(s, browser), 1000, 'port release');
     await waitFor(() => browser.stream.closed, 1000, 'stream end');
     assert.equal(s.service.server.clients.size, 0);
   });
@@ -615,6 +620,8 @@ describe('remote control permissions', () => {
   });
 
   it('is view only until the owner allows more', async () => {
+    await s.core.setHostPolling(false); // so anything that reaches a meter came from the browser
+    s.meters[0].frames.length = 0;
     assert.deepEqual((await browser.get('/api/session')).json.permissions, { meterSettings: false, meterRestart: false, firmware: false, files: false, rawCommands: false });
     assert.deepEqual(browser.named('remote-ready')[0].data.permissions, { meterSettings: false, meterRestart: false, firmware: false, files: false, rawCommands: false });
 

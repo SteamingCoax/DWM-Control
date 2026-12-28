@@ -7,8 +7,8 @@
 // settings and accessibility code run unchanged. Readings arrive as events; nothing
 // here runs a polling timer.
 //
-// hostPollingMode: 'pending' until the host has said who polls, then 'local' (this
-// window polls, as before) or 'host'.
+// hostPollingMode: 'pending' until the host has answered (and again if it stops), then
+// 'host'. While it is pending this window asks again every few seconds; it never polls.
 (function attachHostMetersModule() {
     if (typeof DWMControl === 'undefined') {
         console.error('DWMControl not defined before host-meters module loaded');
@@ -22,7 +22,8 @@
     const BOARD_RETRY_MS = 300;          // how often a declined board redraw is tried again
     const FRESH_CHECK_MS = 5000;         // how often this window checks it is still hearing from the host
     const RESYNC_MS = 60000;             // ...and how long it goes without asking for the whole picture again
-    const ANSWER_TIMEOUT_MS = 5000;      // how long start-up waits to hear who polls before polling itself
+    const ANSWER_TIMEOUT_MS = 5000;      // how long one question to the host may take before it is asked again
+    const RETRY_MS = 3000;               // ...and how long to wait before asking again
     const CARD_STATE = {
         connected: 'connected',
         available: 'available',
@@ -469,6 +470,9 @@
     // can arrive half-way through and be lost or applied out of order.
     P._hostEnter = async function(snapshot) {
         const entering = this.hostPollingMode !== 'host';
+        clearTimeout(this._hostRetryTimer);
+        this._hostRetryTimer = null;
+        this._hostWaitReason = null;
         // Read before the host's rate is applied (which, on the host computer, saves it).
         const saved = Number.parseInt(this.config?.globalSampleIntervalMs, 10);
         this.hostPollingMode = 'host';
@@ -501,41 +505,69 @@
         try { Promise.resolve(api().closeSerialPort?.(portPath)).catch(() => {}); } catch (_) { /* already closed */ }
     };
 
-    // This window polls, as it always has.
-    P._hostLeave = function() {
-        const was = this.hostPollingMode;
-        const hosted = this._hostRecords();
+    // Nothing to follow: the host has not answered, or says it has stopped reading the
+    // meters. Its cards are taken away and it is asked again until it answers.
+    P._hostWait = function(reason) {
+        const hosted = this._hostRecords().filter(r => !this._hostHeldForUpdate(r));
         for (const record of hosted) {
             if (record.connectionState === 'connected') this.stopMeterMonitoring?.(record.key, true);
             this._hostCloseRawPort(record);
             this.meterRegistry.delete(record.key);
         }
-        this.hostPollingMode = 'local';
+        this.hostPollingMode = 'pending';
         this._hostRateMs = undefined;
-        this._hostDemo = false;
-        // Back to this window's own demo meters, if it had them on.
-        if (this.config?.demoMode === true) this._demoStart?.();
         if (hosted.length) {
             this._hostFixActive();
             this.refreshMeterBoard?.();
         }
         this._hostSyncSetting();
-        if (was === 'host') this.appendOutput?.('The host computer stopped polling; this window polls the meters itself.');
-        if (was !== 'local') this.scanAndSyncMeters?.({ allowAutoConnect: true });
+        // Said once, not on every attempt.
+        if (this._hostWaitReason !== reason) {
+            this._hostWaitReason = reason;
+            this.appendOutput?.(`${reason} Meters will appear when it answers; trying again every ${RETRY_MS / 1000} seconds.`);
+        }
+        if (this._hostRetryTimer) return;
+        this._hostRetryTimer = setTimeout(() => {
+            this._hostRetryTimer = null;
+            this._hostFollow();
+        }, RETRY_MS);
+        this._hostRetryTimer.unref?.();
+    };
+
+    // Ask the host for its meters, and keep asking until it answers. Resolves with
+    // whether this first attempt succeeded.
+    P._hostFollow = async function() {
+        let timer = null;
+        const timeout = new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('no answer')), ANSWER_TIMEOUT_MS);
+        });
+        try {
+            return await Promise.race([this._hostSubscribe(), timeout]);
+        } catch (error) {
+            if (!this._hostActive()) this._hostWait(`Could not reach the host computer: ${error.message}.`);
+            return this._hostActive();
+        } finally {
+            clearTimeout(timer);
+        }
     };
 
     // options.resync: a check that this window still agrees with the host (no history wanted).
     P._hostSubscribe = async function(options = {}) {
+        const asked = this._hostAsked = (this._hostAsked || 0) + 1;
         let res;
         for (let attempt = 0; attempt < 5; attempt += 1) {
-            // The host may switch polling on or off while the answer is on its way; an
-            // answer older than that news is asked for again rather than believed.
+            // The host may start or stop while the answer is on its way; an answer older
+            // than that news is asked for again rather than believed.
             const news = this._hostNews || 0;
             res = await api().metersSubscribe({ historyMs: options.resync ? 1 : BACKFILL_MS });
             if ((this._hostNews || 0) === news) break;
         }
-        if (res && res.success && res.enabled) await this._hostEnter(res);
-        else if (!options.resync || this._hostActive()) this._hostLeave();
+        // An answer that took so long that a later question was answered first is old news.
+        if (asked < (this._hostAnswered || 0)) return this._hostActive();
+        if (!res || !res.success) throw new Error(res?.error || 'it did not accept the request');
+        this._hostAnswered = asked;
+        if (res.enabled) await this._hostEnter(res);
+        else this._hostWait('The host computer is not reading its meters.');
         this._hostSyncSetting();
         return this._hostActive();
     };
@@ -544,8 +576,8 @@
         if (!event || typeof event !== 'object') return;
         if (event.type === 'enabled') {
             this._hostNews = (this._hostNews || 0) + 1;
-            if (event.enabled) this._hostSubscribe().catch(error => this.appendOutput?.(`Could not follow the host: ${error.message}`));
-            else this._hostLeave();
+            if (event.enabled) this._hostFollow();
+            else this._hostWait('The host computer is not reading its meters.');
             return;
         }
         if (!this._hostActive()) return;
@@ -575,93 +607,30 @@
         return true;
     };
 
-    // Called once at startup, before meter discovery starts.
+    // Called once at startup.
     P.setupHostPolling = function() {
         const a = api();
-        if (typeof a.metersSubscribe !== 'function') {
-            this.hostPollingMode = 'local';
-            return Promise.resolve(false);
-        }
         this.hostPollingMode = 'pending';
-        if (typeof a.onMetersEvent === 'function') a.onMetersEvent(event => this._hostOnEvent(event));
-
-        // Only the host computer's own window can say who polls; a browser is told.
-        const want = this.config?.hostPolling !== false; // on unless it was switched off
-        const decide = typeof a.metersSetEnabled === 'function'
-            ? Promise.resolve().then(() => a.metersSetEnabled(want)).catch(() => null)
-            : Promise.resolve(null);
-        // Discovery waits for this answer, so it must not be able to wait for ever.
-        let timer = null;
-        const timeout = new Promise((_, reject) => {
-            timer = setTimeout(() => reject(new Error('no answer')), ANSWER_TIMEOUT_MS);
-        });
-        const answer = decide.then(res => {
-            this.hostIsThisComputer = Boolean(res && res.success);
-            return this._hostSubscribe();
-        });
+        this.hostIsThisComputer = a.isHostWindow?.() === true;
+        a.onMetersEvent?.(event => this._hostOnEvent(event));
         // Events can be lost (a browser that was out of reach for a while). A meter that
         // should be reading and has gone quiet, or a minute without a check, means ask again.
         if (!this._hostFreshTimer) {
             this._hostFreshTimer = setInterval(() => this._hostCheckFresh(), FRESH_CHECK_MS);
             this._hostFreshTimer.unref?.();
         }
-        this._hostReady = Promise.race([answer, timeout])
-            .finally(() => clearTimeout(timer))
-            .catch(error => {
-                this.appendOutput?.(`Could not ask the host who polls the meters: ${error.message}`);
-                this._hostLeave();
-                return false;
-            });
-        return this._hostReady;
+        return this._hostFollow();
     };
 
-    // The Settings switch (host computer only).
-    P.setHostPolling = async function(on) {
-        const want = on === true;
-        if (!this.config) this.config = {};
-        const a = api();
-        if (typeof a.metersSetEnabled !== 'function') return false;
-        // Changing who polls rebuilds every card, which would lose a running update's progress.
-        const updating = this.isUploading === true || [...this.meterRegistry.values()].some(r => this._fwIsRunning?.(r));
-        if (updating) {
-            this.appendOutput?.('A firmware update is running. Change who polls the meters when it has finished.');
-            this._hostSyncSetting();
-            return false;
-        }
-        const res = await a.metersSetEnabled(want);
-        if (!res || !res.success) {
-            this.appendOutput?.(res?.error || 'Could not change who polls the meters.');
-            return false;
-        }
-        this.config.hostPolling = want;
-        this.saveConfig?.();
-        this.announce?.(want ? 'This computer now polls the meters' : 'This window now polls the meters');
-        return true;
-    };
-
-    // The Settings dialog is drawn before the host has answered, so its switch is
-    // brought up to date here whenever the answer changes.
-    P._hostSettingHelp = function() {
-        if (this.hostIsThisComputer === true) {
-            return 'This computer reads each meter once and every window or browser watches, so more viewers do not add traffic to a meter. Switch it off to have each window poll the meters itself, as before.';
-        }
-        return `Set on the host computer. It is ${this._hostActive() ? 'on' : 'off'}.`;
-    };
-
+    // The Settings dialog is drawn before the host has answered, so it is brought up to
+    // date here whenever the answer changes.
     P._hostSyncSetting = function() {
-        const box = document.getElementById('control-host-polling');
-        if (box) {
-            box.checked = this._hostActive();
-            box.disabled = this.hostIsThisComputer !== true;
-        }
         // Demo mode: the host's in this mode (only its own window changes it), this window's own otherwise.
         const demoBox = document.getElementById('general-demo-mode');
         if (demoBox) {
             demoBox.checked = this._hostActive() ? this._hostDemo === true : this.config?.demoMode === true;
             demoBox.disabled = this._hostActive() && this.hostIsThisComputer !== true;
         }
-        const help = document.getElementById('control-host-polling-help');
-        if (help) help.textContent = this._hostSettingHelp();
         const rate = document.getElementById('global-timing-ms');
         if (rate && document.activeElement !== rate) rate.value = String(this._getGlobalTimingMs());
     };

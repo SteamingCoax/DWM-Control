@@ -38,7 +38,7 @@ before(() => {
   P = globalThis.DWMControl.prototype;
 });
 
-beforeEach(() => {
+beforeEach(async () => {
   document.getElementById = () => null;
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dwm-host-'));
   meters = [
@@ -52,6 +52,7 @@ beforeEach(() => {
     hubOptions: { frameGapMs: 1, listCacheMs: 0 },
     meterOptions: { scanMs: 20, rateMs: 20, pacingMs: 0, timeoutMs: 200, probeTimeoutMs: 200 },
   });
+  await core.setHostPolling(true); // as main.js and the headless server do
 });
 
 afterEach(async () => {
@@ -71,9 +72,7 @@ function connectWindow({ remote = false, permissions = null, clientId = remote ?
   const ctx = { clientId, remote, getPermissions: () => permissions, send };
   const invoke = async (channel, ...args) => { calls.push(channel); return copy(await core.invoke(channel, ctx, ...copy(args))); };
   const api = {
-    metersSetEnabled: remote
-      ? async () => ({ success: false, hostOnly: true, error: 'host only' })
-      : async (on) => ({ success: true, enabled: await core.setHostPolling(on === true) }),
+    isHostWindow: () => !remote,
     metersSetDemo: remote
       ? async () => ({ success: false, hostOnly: true, error: 'host only' })
       : async (on) => ({ success: true, demo: core.setHostDemo(on === true) }),
@@ -100,8 +99,7 @@ function connectWindow({ remote = false, permissions = null, clientId = remote ?
 function makeWindow(config = {}) {
   const seen = { output: [], status: [], announce: [], board: 0, saved: 0 };
   const ctl = makeControlStub({
-    // These tests say who polls; a window with no saved choice is covered by its own test.
-    config: { meterCardOrder: [], boardCardOrder: [], hostPolling: false, ...config },
+    config: { meterCardOrder: [], boardCardOrder: [], ...config },
     appendOutput(text) { seen.output.push(text); },
     setMeterStatus(key, text, tone) { seen.status.push({ key, text, tone }); },
     announce(text) { seen.announce.push(text); },
@@ -121,81 +119,89 @@ const bothLive = (ctl) => until(() => {
   return a && b && [a, b].every((r) => r.connectionState === 'connected' && r.state && r.state.history.length >= 2 && r.hostView.averagingS !== null);
 }, 'both meters live in the window');
 
-describe('host polling is on unless it was switched off', () => {
-  it('a window with no saved choice asks the host to poll', async () => {
-    connectWindow();
-    const { ctl } = makeWindow({ hostPolling: undefined });
-    await ctl.setupHostPolling();
-    assert.equal(ctl.hostPollingMode, 'host');
-    assert.equal(core.hostPolling, true);
-    await bothLive(ctl);
-  });
-});
+describe('starting up', () => {
+  const noPortCalls = (calls) => {
+    for (const channel of ['get-serial-ports', 'open-serial-port', 'write-serial']) {
+      assert.equal(calls.includes(channel), false, `the window called ${channel}`);
+    }
+  };
 
-describe('host polling switched off', () => {
-  it('the window polls for itself, exactly as before', async () => {
-    const { calls } = connectWindow();
-    const { ctl } = makeWindow({ hostPolling: false });
-    let scans = 0;
-    ctl.connectMeter = async () => { scans += 1; };
-    assert.equal(await ctl.setupHostPolling(), false);
-    assert.equal(ctl.hostPollingMode, 'local');
-    assert.equal(core.hostPolling, false);
-    await until(() => calls.includes('get-serial-ports'), 'its own discovery scan');
-    await until(() => scans >= 2, 'its own connects');
-    assert.deepEqual([...ctl.meterRegistry.values()].map((r) => Boolean(r.isHosted)), [false, false]);
-  });
-
-  it('holds its own discovery back until the host has answered', async () => {
-    const { calls } = connectWindow();
-    const { ctl } = makeWindow({ hostPolling: true });
-    const ready = ctl.setupHostPolling();
-    assert.equal(ctl.hostPollingMode, 'pending');
-    await ctl.scanAndSyncMeters({ allowAutoConnect: true });
-    assert.equal(calls.includes('get-serial-ports'), false);
-    await ready;
-  });
-
-  it('polls for itself if the host never answers', async (t) => {
-    t.mock.timers.enable({ apis: ['setTimeout'] });
-    let scans = 0;
-    globalThis.window.electronAPI = {
-      metersSubscribe: () => new Promise(() => {}),
-      onMetersEvent() {},
-      getSerialPorts: async () => { scans += 1; return { success: true, ports: [] }; },
+  it('asks again until the host answers, says so once, and never looks for meters itself', async (t) => {
+    const { api, calls } = connectWindow();
+    const subscribe = api.metersSubscribe;
+    let asked = 0;
+    let reachable = false;
+    api.metersSubscribe = async (opts) => {
+      asked += 1;
+      if (!reachable) throw new Error('offline');
+      return subscribe(opts);
     };
     const { ctl, seen } = makeWindow();
-    const ready = ctl.setupHostPolling();
-    await Promise.resolve();
-    await Promise.resolve();
-    t.mock.timers.tick(5000);
-    assert.equal(await ready, false);
-    assert.equal(ctl.hostPollingMode, 'local');
-    assert.ok(seen.output.some((line) => /Could not ask the host/.test(line)));
-    assert.equal(scans, 1);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    assert.equal(await ctl.setupHostPolling(), false);
+    for (let i = 0; i < 2; i += 1) {
+      t.mock.timers.tick(3000);
+      await new Promise((r) => setImmediate(r));
+    }
+    assert.equal(asked, 3);
+    assert.equal(ctl._hostActive(), false);
+    assert.equal(ctl.meterRegistry.size, 0);
+    assert.equal(seen.output.filter((line) => /Could not reach the host computer: offline/.test(line)).length, 1);
+    noPortCalls(calls);
+
+    reachable = true;
+    t.mock.timers.tick(3000);
+    t.mock.timers.reset();
+    await bothLive(ctl);
+    noPortCalls(calls);
   });
 
-  it('a window without the new bridge methods just polls for itself', async () => {
-    globalThis.window.electronAPI = { getSerialPorts: async () => ({ success: true, ports: [] }) };
-    const { ctl } = makeWindow();
+  it('a host that never answers is asked again, and a late answer still counts', async (t) => {
+    const { api } = connectWindow();
+    const subscribe = api.metersSubscribe;
+    let answer;
+    let asked = 0;
+    api.metersSubscribe = (opts) => { asked += 1; return new Promise((resolve) => { answer = () => resolve(subscribe(opts)); }); };
+    const { ctl, seen } = makeWindow();
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const ready = ctl.setupHostPolling();
+    t.mock.timers.tick(5000);
+    assert.equal(await ready, false);
+    assert.ok(seen.output.some((line) => /Could not reach the host computer: no answer/.test(line)));
+    answer(); // to the first question
+    await new Promise((r) => setImmediate(r));
+    t.mock.timers.tick(3000);
+    t.mock.timers.reset();
+    await bothLive(ctl);
+    assert.equal(asked, 1, 'no need to ask again');
+  });
+
+  it('waits for a host that is not reading its meters yet, and follows when it starts', async () => {
+    await core.setHostPolling(false);
+    const { calls } = connectWindow();
+    const { ctl, seen } = makeWindow();
     assert.equal(await ctl.setupHostPolling(), false);
-    assert.equal(ctl.hostPollingMode, 'local');
+    assert.ok(seen.output.some((line) => /not reading its meters/.test(line)));
+    noPortCalls(calls);
+    await core.setHostPolling(true);
+    await bothLive(ctl);
+    noPortCalls(calls);
   });
 });
 
-describe('host polling on: the host computer\'s own window', () => {
+describe('the host computer\'s own window', () => {
   let ctl;
   let seen;
   let calls;
   beforeEach(async () => {
     ({ calls } = connectWindow());
-    ({ ctl, seen } = makeWindow({ hostPolling: true, globalSampleIntervalMs: 20 }));
+    ({ ctl, seen } = makeWindow({ globalSampleIntervalMs: 20 }));
     assert.equal(await ctl.setupHostPolling(), true);
     await bothLive(ctl);
   });
 
   it('shows the host\'s meters and their readings without touching a port itself', async () => {
-    assert.equal(ctl.hostPollingMode, 'host');
+    assert.equal(ctl._hostActive(), true);
     assert.equal(ctl.hostIsThisComputer, true);
     const record = ctl.meterRegistry.get(KEY_A);
     assert.equal(record.isHosted, true);
@@ -383,47 +389,13 @@ describe('host polling on: the host computer\'s own window', () => {
     await until(() => meters[0].frames.some((f) => f.cmd === 'sys.fw' && f.req), 'the frame to reach the meter');
     assert.equal(sim.serialManager.openCount.get(A), 1, 'the port is shared, not reopened');
   });
-
-  it('turning host polling off hands the meters back to the window', async () => {
-    ctl.connectMeter = async () => {};
-    assert.equal(await ctl.setHostPolling(false), true);
-    assert.equal(ctl.config.hostPolling, false);
-    await until(() => ctl.hostPollingMode === 'local', 'local mode');
-    await until(() => calls.includes('get-serial-ports'), 'its own scan');
-    await until(() => ctl.meterRegistry.size === 2, 'its own records');
-    assert.deepEqual([...ctl.meterRegistry.values()].map((r) => Boolean(r.isHosted)), [false, false]);
-    assert.equal(core.hostPolling, false);
-  });
 });
 
-describe('host polling switched on while the window is polling for itself', () => {
-  it('lets go of its own ports and follows the host', async () => {
-    const { calls } = connectWindow();
-    const { ctl } = makeWindow();
-    await ctl.setupHostPolling();
-    // A meter this window opened itself, the old way.
-    await window.electronAPI.openSerialPort(A, 115200);
-    const own = ctl.upsertMeterRecord(KEY_A, { path: A });
-    own.connectionState = 'connected';
-    own.state = ctl.createMeterState();
-    assert.equal(core.hub.isOpenFor('local', A), true);
-
-    assert.equal(await ctl.setHostPolling(true), true);
-    await bothLive(ctl);
-    assert.equal(ctl.meterRegistry.get(KEY_A).isHosted, true);
-    assert.notEqual(ctl.meterRegistry.get(KEY_A), own);
-    assert.equal(core.hub.isOpenFor('local', A), false, 'the window no longer holds the port');
-    assert.ok(calls.includes('close-serial-port'));
-  });
-});
-
-describe('host polling on: a browser on the network', () => {
-  beforeEach(async () => { await core.setHostPolling(true); });
-
+describe('a browser on the network', () => {
   it('view only: watches, and is told why a change was refused', async () => {
     connectWindow({ remote: true, permissions: {} });
-    const { ctl, seen } = makeWindow({ hostPolling: false, globalSampleIntervalMs: 777 });
-    assert.equal(await ctl.setupHostPolling(), true, 'follows the host whatever its own saved setting says');
+    const { ctl, seen } = makeWindow({ globalSampleIntervalMs: 777 });
+    assert.equal(await ctl.setupHostPolling(), true);
     assert.equal(ctl.hostIsThisComputer, false);
     await bothLive(ctl);
     assert.equal(core.meters.rateMs, 20, 'a browser\'s saved rate is not pushed to the host');
@@ -450,8 +422,6 @@ describe('host polling on: a browser on the network', () => {
     ctl._applyGlobalTimingMs(500, { persist: true });
     await until(() => seen.output.some((line) => /Refresh rate not changed/.test(line)), 'the refusal to be shown');
     assert.equal(core.meters.rateMs, 20);
-    assert.equal(await ctl.setHostPolling(false), false, 'only the host computer can change who polls');
-    assert.equal(core.hostPolling, true);
   });
 
   it('with the switch on, a change goes through and every viewer sees it', async () => {
@@ -485,20 +455,23 @@ describe('host polling on: a browser on the network', () => {
     }
   });
 
-  it('follows the host when polling is turned off there', async () => {
-    connectWindow({ remote: true, permissions: {} });
+  it('takes its cards away when the host stops, waits, and follows again when it starts', async () => {
+    const { calls } = connectWindow({ remote: true, permissions: {} });
     const { ctl, seen } = makeWindow();
-    ctl.connectMeter = async () => {};
     await ctl.setupHostPolling();
     await bothLive(ctl);
     await core.setHostPolling(false);
-    await until(() => ctl.hostPollingMode === 'local', 'local mode');
-    assert.ok(seen.output.some((line) => /stopped polling/.test(line)));
-    await until(() => ctl.meterRegistry.size === 2 && [...ctl.meterRegistry.values()].every((r) => !r.isHosted), 'its own records');
+    await until(() => !ctl._hostActive(), 'the browser to be told');
+    assert.equal(ctl.meterRegistry.size, 0);
+    assert.equal(ctl.isConnected, false);
+    assert.ok(seen.output.some((line) => /not reading its meters/.test(line)));
+    await core.setHostPolling(true);
+    await bothLive(ctl);
+    assert.equal(calls.includes('get-serial-ports'), false, 'it never looked for meters itself');
   });
 });
 
-describe('demo mode while the host polls', () => {
+describe('demo mode', () => {
   const demoCards = (ctl) => [...ctl.meterRegistry.values()].filter((r) => r.isHostedDemo);
   const demoLive = (ctl) => until(() => {
     const cards = demoCards(ctl);
@@ -507,7 +480,7 @@ describe('demo mode while the host polls', () => {
 
   it('the host window\'s Demo mode switch shows the host\'s demo meters, to a browser too', async () => {
     connectWindow();
-    const { ctl } = makeWindow({ hostPolling: true });
+    const { ctl } = makeWindow();
     await ctl.setupHostPolling();
     await bothLive(ctl);
     assert.equal(ctl.setDemoMode(true), true);
@@ -533,86 +506,29 @@ describe('demo mode while the host polls', () => {
     assert.equal(core.meters.demo, true);
   });
 
-  it('a host window that had demo mode on carries it over, and puts its own demo meters away', async () => {
+  it('the host window\'s saved demo mode setting is carried to the host at startup', async () => {
     connectWindow();
     const { ctl } = makeWindow({ demoMode: true });
-    ctl.connectMeter = async () => {};
-    ctl._autoQueryMeterOnConnect = () => {};
     await ctl.setupHostPolling();
-    await until(() => [...ctl.meterRegistry.values()].filter((r) => r.isDemo).length === 2, 'its own demo meters');
-    assert.equal(await ctl.setHostPolling(true), true);
-    await until(() => demoCards(ctl).length === 2, 'the host\'s demo meters');
-    assert.equal([...ctl.meterRegistry.values()].filter((r) => r.isDemo).length, 0);
+    await demoLive(ctl);
     assert.equal(core.meters.demo, true);
-
-    assert.equal(await ctl.setHostPolling(false), true);
-    await until(() => ctl.hostPollingMode === 'local', 'local mode');
-    await until(() => [...ctl.meterRegistry.values()].filter((r) => r.isDemo).length === 2, 'its own demo meters again');
-    assert.equal(demoCards(ctl).length, 0);
-    ctl.setDemoMode(false); // stops this window's own demo timers
   });
 });
 
-describe('host polling: staying in step with the host', () => {
+describe('staying in step with the host', () => {
   it('the host window\'s saved refresh rate is carried to the host, not overwritten by it', async () => {
     connectWindow();
-    const { ctl } = makeWindow({ hostPolling: true, globalSampleIntervalMs: 500 });
+    const { ctl } = makeWindow({ globalSampleIntervalMs: 500 });
     await ctl.setupHostPolling();
     await until(() => core.meters.rateMs === 500, 'the saved rate to reach the host');
     await until(() => ctl._getGlobalTimingMs() === 500, 'the window to show it');
     assert.equal(ctl.config.globalSampleIntervalMs, 500);
   });
 
-  it('a scan that was under way when the host took over adds nothing and opens nothing', async () => {
-    const { api } = connectWindow();
-    const { ctl } = makeWindow();
-    ctl._autoQueryMeterOnConnect = () => {};
-    await ctl.setupHostPolling();
-    assert.equal(ctl.hostPollingMode, 'local');
-
-    // The next scan's port list is held back until the host has taken over.
-    const realList = api.getSerialPorts;
-    let release;
-    const held = new Promise((resolve) => { release = resolve; });
-    api.getSerialPorts = async () => { const result = await realList(); await held; return result; };
-    const scan = ctl.scanAndSyncMeters({ allowAutoConnect: true });
-    assert.equal(await ctl.setHostPolling(true), true);
-    await until(() => ctl.hostPollingMode === 'host', 'host mode');
-    release();
-    await scan;
-    await bothLive(ctl);
-    assert.deepEqual([...ctl.meterRegistry.values()].map((r) => r.isHosted), [true, true]);
-    await until(() => !core.hub.isOpenFor('local', A) && !core.hub.isOpenFor('local', B), 'the window to hold no port');
-  });
-
-  it('a connect that finishes after the host took over gives its port back', async () => {
-    const { api } = connectWindow();
-    const { ctl } = makeWindow();
-    ctl._autoQueryMeterOnConnect = () => {};
-    const realOpen = api.openSerialPort;
-    let release;
-    const held = new Promise((resolve) => { release = resolve; });
-    let opened = 0;
-    api.openSerialPort = async (...args) => { await held; const result = await realOpen(...args); if (result.success) opened += 1; return result; };
-    await ctl.setupHostPolling();
-    await until(() => ctl.meterRegistry.size === 2, 'its own cards');
-    assert.equal(await ctl.setHostPolling(true), true);
-    await until(() => ctl.hostPollingMode === 'host', 'host mode');
-    release();
-    await bothLive(ctl);
-    await until(() => opened >= 1, 'the late connect to open its port');
-    await until(() => !core.hub.isOpenFor('local', A) && !core.hub.isOpenFor('local', B), 'the window to give the port back');
-    await sleep(100);
-    assert.equal(core.hub.isOpenFor('local', A), false, 'and it stays given back');
-    assert.equal(core.hub.isOpenFor('local', B), false);
-    assert.deepEqual([...ctl.meterRegistry.values()].map((r) => r.isHosted), [true, true]);
-  });
-
   it('notices news it never received and asks the host for the whole picture again', async () => {
     connectWindow({ remote: true, permissions: {} });
     const { ctl, seen } = makeWindow();
     let listening = true;
-    await core.setHostPolling(true);
     await ctl.setupHostPolling();
     await bothLive(ctl);
     assert.equal(ctl._hostCheckFresh(), false, 'nothing to do while readings arrive');
@@ -641,14 +557,14 @@ describe('host polling: staying in step with the host', () => {
     listening = false;
     await core.setHostPolling(false);
     listening = true;
-    assert.equal(ctl.hostPollingMode, 'host');
+    assert.equal(ctl._hostActive(), true);
     assert.equal(ctl._hostCheckFresh(Date.now() + 61000), true);
-    await until(() => ctl.hostPollingMode === 'local', 'the browser to take the polling back');
+    await until(() => !ctl._hostActive(), 'the browser to notice');
   });
 
   it('a board redraw that was declined (a control in use) is tried again until every meter has its card', async () => {
     connectWindow();
-    const { ctl } = makeWindow({ hostPolling: true });
+    const { ctl } = makeWindow();
     // A stand-in board: it draws a card per meter, unless a control on it is in use.
     const drawn = new Set();
     let inUse = false;
@@ -688,19 +604,6 @@ describe('host polling: staying in step with the host', () => {
     } finally {
       document.querySelectorAll = () => [];
     }
-  });
-
-  it('who polls cannot be changed while a firmware update is running', async () => {
-    connectWindow();
-    const { ctl, seen } = makeWindow();
-    ctl.connectMeter = async () => {};
-    await ctl.setupHostPolling();
-    ctl.isUploading = true;
-    assert.equal(await ctl.setHostPolling(true), false);
-    assert.equal(core.hostPolling, false);
-    assert.ok(seen.output.some((line) => /firmware update is running/.test(line)));
-    ctl.isUploading = false;
-    assert.equal(await ctl.setHostPolling(true), true);
   });
 });
 

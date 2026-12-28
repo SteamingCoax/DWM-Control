@@ -35,6 +35,14 @@ describe('upload-firmware', () => {
   });
 });
 
+describe('reading the meters', () => {
+  it('starts with the app, with no setting to consult and no window needed', () => {
+    assert.match(main, /app\.whenReady\(\)\.then\(\(\) => \{[\s\S]*?startHostPolling\(\);[\s\S]*?createWindow\(\);/);
+    assert.match(main, /function startHostPolling\(\) \{\s*getCore\(\)\.setHostPolling\(true\)/);
+    assert.equal(main.match(/setHostPolling\(/g).length, 1, 'nothing in main.js turns it off');
+  });
+});
+
 describe('network access', () => {
   it('is started after the app is ready and stopped on quit', () => {
     assert.match(main, /app\.whenReady\(\)\.then\(\(\) => \{[\s\S]*?startNetworkAccess\(\);/);

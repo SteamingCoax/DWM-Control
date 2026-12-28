@@ -25,7 +25,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   
   // The host's own poller: subscribe, be sent events, ask for changes by name
-  metersSetEnabled: (on) => ipcRenderer.invoke('meters-set-enabled', on === true),
+  isHostWindow: () => true, // the browser bridge says false: only this window sets the rate and demo mode
   metersSetDemo: (on) => ipcRenderer.invoke('meters-set-demo', on === true),
   metersSubscribe: (opts) => ipcRenderer.invoke('meters-subscribe', opts),
   metersUnsubscribe: () => ipcRenderer.invoke('meters-unsubscribe'),
