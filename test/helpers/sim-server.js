@@ -72,6 +72,7 @@ async function startSimServer(options = {}) {
     appVersion: '0.0.0-test',
     getDfuUtilPath: () => 'dfu-util',
     hubOptions: options.hubOptions,
+    meterOptions: options.meterOptions,
     log: (m) => logs.push(m),
   });
   const service = new RemoteAccessService({
