@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   
   // The host's own poller: subscribe, be sent events, ask for changes by name
+  metersSetEnabled: (on) => ipcRenderer.invoke('meters-set-enabled', on === true),
   metersSubscribe: (opts) => ipcRenderer.invoke('meters-subscribe', opts),
   metersUnsubscribe: () => ipcRenderer.invoke('meters-unsubscribe'),
   metersSetRate: (rateMs) => ipcRenderer.invoke('meters-set-rate', { rateMs }),

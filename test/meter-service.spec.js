@@ -95,7 +95,7 @@ describe('meter service: finding and connecting', () => {
     const meter = setup();
     service.start();
     await connected();
-    await until(() => service.get(KEY_A).averagingS !== null, 'first reads');
+    await until(() => service.get(KEY_A).firmware !== null, 'first reads');
     await sleep(30);
     const from = meter.frames.length;
     await until(() => meter.frames.length - from >= 3, 'more polls');
@@ -324,7 +324,6 @@ describe('meter service: what viewers may ask for', () => {
     assert.equal(service.get(KEY_A).name, 'tower_2');
     await service.save(KEY_A);
     assert.ok(meter.commands().includes('sys.save'));
-    assert.equal(service.get(KEY_A).firmware, null);
     await service.readFirmware(KEY_A);
     assert.match(service.get(KEY_A).firmware.raw, /2\.6\.8/);
   });

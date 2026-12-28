@@ -219,6 +219,105 @@ describe(`[${BROWSER}] live readings`, () => {
   });
 });
 
+describe(`[${BROWSER}] when the host polls the meters itself`, () => {
+  const snaps = (meter) => meter.frames.filter((f) => f.cmd === 'pwr.snap').length;
+  async function openConfig(p, meter) {
+    await p.locator(`#meter-card-${meter.sid} [data-meter-action="toggle-cfg"]`).click();
+    await p.locator(`#meter-${meter.sid}-cfg-range`).waitFor({ state: 'visible' });
+  }
+
+  it('shows both meters and follows their readings, without the browser touching a port', async () => {
+    await start({ hostPolling: true });
+    const p = await page();
+    await signIn(p, server);
+    await waitForMeters(p);
+    assert.match(await readingOf(p, METER_A), /^AVG 47\.\d watts of 200 watts full scale$/);
+    server.meters[0].watts = 150;
+    await p.waitForFunction((sid) => /^AVG 147/.test(document.getElementById(`meter-${sid}-gauge-sr-L`).textContent), METER_A.sid, { timeout: 10000 });
+    assert.deepEqual(await p.evaluate(() => [window.dwm.hostPollingMode, window.dwm.hostIsThisComputer]), ['host', false]);
+    for (const port of server.core.hub.ports.values()) {
+      assert.deepEqual([...port.clients], ['meter-service'], 'only the host holds the port');
+    }
+    assertHealthy(p);
+  });
+
+  it('a second browser adds nothing to the meter\'s traffic', async () => {
+    await start({ hostPolling: true });
+    const first = await page();
+    await signIn(first, server);
+    await waitForMeters(first);
+    const rate = async () => { const from = snaps(server.meters[0]); await sleep(2000); return snaps(server.meters[0]) - from; };
+    const alone = await rate();
+    const second = await page();
+    await signIn(second, server);
+    await waitForMeters(second);
+    const shared = await rate();
+    assert.ok(alone >= 5, `the host is polling (${alone} readings in 2 s)`);
+    assert.ok(shared <= alone * 1.25 + 2, `alone ${alone}, with a second browser ${shared}`);
+    assertHealthy(first);
+    assertHealthy(second);
+  });
+
+  it('changes a meter setting when the host allows it, and another browser sees it', async () => {
+    await start({ hostPolling: true, permissions: { meterSettings: true } });
+    const p = await page();
+    const watcher = await page();
+    await signIn(p, server);
+    await signIn(watcher, server);
+    await waitForMeters(p);
+    await waitForMeters(watcher);
+    await openConfig(p, METER_A);
+    await p.selectOption(`#meter-${METER_A.sid}-cfg-range`, '2');
+    for (const view of [p, watcher]) {
+      await view.waitForFunction((sid) => /of 400 watts full scale$/.test(document.getElementById(`meter-${sid}-gauge-sr-L`).textContent), METER_A.sid, { timeout: 10000 });
+    }
+    assert.equal(server.meters[0].cfg.range, '2');
+    assert.equal(server.meters[1].cfg.range, '1', 'the other meter was not touched');
+    assertHealthy(p);
+    assertHealthy(watcher);
+  });
+
+  it('refuses the same change in view-only mode, says why, and leaves the meter alone', async () => {
+    await start({ hostPolling: true });
+    const p = await page();
+    await signIn(p, server);
+    await waitForMeters(p);
+    await openConfig(p, METER_A);
+    await p.locator(`#meter-${METER_A.sid}-cfg-range`).evaluate((el) => { el.value = '2'; el.dispatchEvent(new Event('change', { bubbles: true })); });
+    await p.locator('.remote-notice', { hasText: 'changing meter settings is turned off on the host' }).waitFor({ timeout: 10000 });
+    await sleep(500);
+    assert.equal(server.meters[0].cfg.range, '1');
+    assert.equal(server.meters[0].commands().includes('cfg.set'), false, 'no setting command reached the meter');
+    assertHealthy(p);
+  });
+
+  it('shows who polls in Settings, with nothing for a browser to change', async () => {
+    await start({ hostPolling: true });
+    const p = await page();
+    await signIn(p, server);
+    await waitForMeters(p);
+    await p.evaluate(() => window.dwm.openSettings('control'));
+    const box = p.locator('#control-host-polling');
+    await box.waitFor({ state: 'visible' });
+    assert.equal(await box.isChecked(), true);
+    assert.equal(await box.isDisabled(), true);
+    assert.match(await p.locator('#control-host-polling-help').innerText(), /Set on the host computer\. It is on\./);
+    assertHealthy(p);
+  });
+
+  it('carries on when the host goes back to letting each viewer poll', async () => {
+    await start({ hostPolling: true });
+    const p = await page();
+    await signIn(p, server);
+    await waitForMeters(p);
+    await server.core.setHostPolling(false);
+    await p.waitForFunction(() => window.dwm.hostPollingMode === 'local', null, { timeout: 10000 });
+    server.meters[0].watts = 150;
+    await p.waitForFunction((sid) => /^AVG 147/.test(document.getElementById(`meter-${sid}-gauge-sr-L`).textContent), METER_A.sid, { timeout: 20000 });
+    assertHealthy(p);
+  });
+});
+
 describe(`[${BROWSER}] remote control`, () => {
   async function openConfig(p, meter) {
     await p.locator(`#meter-card-${meter.sid} [data-meter-action="toggle-cfg"]`).click();

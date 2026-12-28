@@ -1,0 +1,623 @@
+// Host polling: when the Meter Host polls its meters itself (lib/core/meter-service.js),
+// this window stops talking to meters and watches the host instead.
+//
+// A meter the host polls is a record with `isHosted: true`. Like a demo meter it never
+// touches a serial port: sendApiCommand answers reads from what the host last told us
+// and turns writes into named requests to the host, so the cards, gauges, history,
+// settings and accessibility code run unchanged. Readings arrive as events; nothing
+// here runs a polling timer.
+//
+// hostPollingMode: 'pending' until the host has said who polls, then 'local' (this
+// window polls, as before) or 'host'.
+(function attachHostMetersModule() {
+    if (typeof DWMControl === 'undefined') {
+        console.error('DWMControl not defined before host-meters module loaded');
+        return;
+    }
+    const P = DWMControl.prototype;
+
+    const POWER_METRICS = ['inst', 'avg', 'peak', 'max', 'min', 'dev'];
+    const BACKFILL_MS = 5 * 60 * 1000;   // the longest history window a card offers
+    const CARD_STATE = {
+        connected: 'connected',
+        available: 'available',
+        connecting: 'available',
+        'not-configured': 'not-configured',
+        disconnected: 'disconnected',
+        released: 'updating',
+    };
+    const DFU_MESSAGE = 'Updating firmware from the card is not available yet while the host polls meters. Turn off "Let this computer poll the meters" in Settings to update.';
+
+    const api = () => window.electronAPI || {};
+    const fixed = (value, digits) => (Number.isFinite(Number(value)) ? Number(value) : 0).toFixed(digits);
+
+    function apiError(code, message) {
+        const error = new Error(message);
+        error.code = code;
+        return error;
+    }
+
+    function rawLine(resp) {
+        const head = ['proto', 'type', 'status', 'cmd', 'req'];
+        const tokens = head.filter(k => resp[k] !== undefined).map(k => `${k}=${resp[k]}`);
+        Object.keys(resp).forEach(k => {
+            if (head.includes(k) || k === 'raw') return;
+            tokens.push(`${k}=${String(resp[k]).replace(/ /g, '_')}`);
+        });
+        return tokens.join(' ');
+    }
+
+    // The facts a card shows; a 'meter' event that changes none of them needs no redraw.
+    function factsKey(view) {
+        if (!view) return '';
+        return JSON.stringify([
+            view.name, view.uid, view.protocolVersion, view.element, view.elementProfiles,
+            view.range, view.brightness, view.averagingS, (view.commands || []).length, view.firmware && view.firmware.raw,
+        ]);
+    }
+
+    // ─── Pure: answer a read from what the host told us ───────────────────────
+
+    // Returns the reply for a read command, or null if the command is not a read.
+    P._hostAnswerRead = function(view, reading, command, fields = {}) {
+        const cmd = String(command || '');
+        const v = view || {};
+        const el = v.element || {};
+        const profiles = Array.isArray(v.elementProfiles) ? v.elementProfiles : [];
+        const ok = (payload = {}) => ({ proto: v.protocolVersion === '1' ? '1' : '2', type: 'resp', status: 'ok', cmd, ...payload });
+        const info = () => ({
+            elem: el.elem == null ? '' : String(el.elem),
+            etype: el.etype || '',
+            eval: Number.isFinite(el.eval) ? el.eval.toFixed(3) : '',
+            range: v.range ? v.range.label : '',
+        });
+        const profileFor = (n) => {
+            const elem = Number.parseInt(n, 10);
+            const found = profiles.find(p => p.elem === elem);
+            if (found) return found;
+            if (elem === el.elem) return { elem, eval: el.eval, etype: el.etype };
+            return null;
+        };
+        const needReading = () => {
+            if (!reading) throw apiError('ERR_NO_READING', 'No reading from the host yet');
+            return reading;
+        };
+
+        switch (cmd) {
+            case 'pwr.snap': {
+                const r = needReading();
+                const d = [...POWER_METRICS.map(m => fixed(r[m], 6)), fixed(r.pvolt, 2), fixed(r.svolt, 1)].join(',');
+                return ok({ d, ...info() });
+            }
+            case 'pwr.get': {
+                const r = needReading();
+                const met = String(fields.met || 'avg').toLowerCase();
+                if (![...POWER_METRICS, 'pvolt', 'svolt'].includes(met)) throw apiError('ERR_UNKNOWN_METRIC', `Unknown metric: ${met}`);
+                const value = met === 'pvolt' ? fixed(r.pvolt, 2) : met === 'svolt' ? fixed(r.svolt, 1) : fixed(r[met], 6);
+                return ok({ met, value, ...info() });
+            }
+            case 'pwr.info': return ok(info());
+            case 'sys.id': return ok({ uid: v.uid || '', dname: v.name || '' });
+            case 'sys.nget': return ok({ dname: v.name || '' });
+            case 'sys.cmds': return ok({ cmds: (v.commands || []).join(',') });
+            case 'sys.fw':
+                if (!v.firmware || !v.firmware.raw) throw apiError('ERR_NO_READING', 'The host has not read the firmware version yet');
+                return ok({ fver: v.firmware.raw });
+            case 'cfg.elems': {
+                const payload = {};
+                profiles.forEach(p => {
+                    payload[`e${p.elem}v`] = fixed(p.eval, 3);
+                    payload[`e${p.elem}t`] = p.etype;
+                });
+                return ok(payload);
+            }
+            case 'cfg.elem': {
+                const p = profileFor(fields.elem == null ? el.elem : fields.elem);
+                if (!p) throw apiError('ERR_VALUE_RANGE', 'No such element');
+                return ok({ elem: String(p.elem), eval: fixed(p.eval, 6), etype: p.etype });
+            }
+            case 'cfg.get': {
+                const key = String(fields.key || '');
+                switch (key) {
+                    case 'bright':
+                        if (v.brightness == null) throw apiError('ERR_NO_READING', 'The host has not read this setting yet');
+                        return ok({ key, val: String(v.brightness) });
+                    case 'avgw':
+                        if (v.averagingS == null) throw apiError('ERR_NO_READING', 'The host has not read this setting yet');
+                        return ok({ key, val: fixed(v.averagingS, 3) });
+                    case 'elem': return ok({ key, val: el.elem == null ? '' : String(el.elem) });
+                    case 'range': return ok({ key, val: v.range ? String(v.range.cfg) : '' });
+                    case 'eval':
+                    case 'etype': {
+                        const p = profileFor(fields.elem == null ? el.elem : fields.elem);
+                        if (!p) throw apiError('ERR_VALUE_RANGE', 'No such element');
+                        const val = key === 'eval' ? fixed(p.eval, 6) : p.etype;
+                        return ok(fields.elem == null ? { key, val } : { key, elem: String(p.elem), val });
+                    }
+                    default: throw apiError('ERR_BAD_ENUM', 'Unknown setting');
+                }
+            }
+            default: return null;
+        }
+    };
+
+    // ─── Commands ─────────────────────────────────────────────────────────────
+
+    // A write: ask the host by name. Throws with the host's reason if it says no.
+    P._hostRequest = async function(record, command, fields = {}) {
+        const a = api();
+        const key = record.key;
+        const cmd = String(command || '');
+        const ok = (payload = {}) => ({ proto: record.hostView?.protocolVersion === '1' ? '1' : '2', type: 'resp', status: 'ok', cmd, ...payload });
+        const ask = async (promise) => {
+            const res = await promise;
+            if (!res || res.success !== true) {
+                throw apiError(res?.notAllowed ? 'NOT_ALLOWED' : (res?.code || 'ERR_HOST'), res?.error || 'The host did not accept the request');
+            }
+            // The reply carries the meter as it now is, so a read made straight after sees it.
+            if (res.meter && res.meter.key === key) record.hostView = res.meter;
+            return res;
+        };
+
+        switch (cmd) {
+            case 'cfg.set': {
+                const name = String(fields.key || '');
+                const raw = fields.val;
+                const arg = { key, name, value: typeof raw === 'number' ? raw : String(raw ?? '').trim() };
+                if (fields.elem != null && fields.elem !== '') arg.element = Number.parseInt(fields.elem, 10);
+                const res = await ask(a.meterSetConfig(arg));
+                const payload = { key: name, val: String(res.value ?? arg.value) };
+                if (arg.element !== undefined) payload.elem = String(arg.element);
+                return ok(payload);
+            }
+            case 'sys.nset': {
+                const res = await ask(a.meterRename(key, String(fields.name || '')));
+                return ok({ dname: res.name });
+            }
+            case 'sys.save': await ask(a.meterSave(key)); return ok();
+            case 'sys.rst': await ask(a.meterRestart(key)); return ok();
+            case 'sys.fw': {
+                await ask(a.meterRefresh(key));
+                return this._hostAnswerRead(record.hostView, record.hostReading, 'sys.fw', fields);
+            }
+            case 'sys.dfu': throw apiError('ERR_HOST', DFU_MESSAGE);
+            default: throw apiError('ERR_UNKNOWN_CMD', `${cmd} is not available while the host polls meters`);
+        }
+    };
+
+    // Called by sendApiCommand for a hosted record.
+    P._hostHandleCommand = async function(record, command, fields = {}) {
+        const key = record.key;
+        const req = String(record.state.nextRequestId++);
+        const proto = record.hostView?.protocolVersion === '1' ? '1' : '2';
+        try {
+            this.appendMeterDebug?.(key, 'TX', this.buildApiFrame(command, req, fields, proto));
+        } catch (_) { /* debug only */ }
+
+        try {
+            let resp = null;
+            const firmwareUnread = command === 'sys.fw' && !record.hostView?.firmware?.raw;
+            if (!firmwareUnread) resp = this._hostAnswerRead(record.hostView, record.hostReading, command, fields);
+            if (!resp) resp = await this._hostRequest(record, command, fields);
+            resp.req = req;
+            resp.raw = rawLine(resp);
+            this.appendMeterDebug?.(key, 'RX', `${resp.raw}\r\n`);
+            this.updateMeterLastFrame?.(key);
+            return resp;
+        } catch (error) {
+            this.appendMeterDebug?.(key, 'RX', `proto=${proto} type=err status=error cmd=${command} req=${req} code=${error.code || 'ERR_HOST'}\r\n`);
+            throw error;
+        }
+    };
+
+    // ─── Following the host ───────────────────────────────────────────────────
+
+    P._hostActive = function() {
+        return this.hostPollingMode === 'host';
+    };
+
+    P._hostRecords = function() {
+        return [...this.meterRegistry.values()].filter(r => r.isHosted);
+    };
+
+    P._hostFixActive = function() {
+        const active = this.meterRegistry.get(this.activeMeterKey);
+        if (!active || active.connectionState !== 'connected') {
+            this.activeMeterKey = null;
+            for (const [k, r] of this.meterRegistry) {
+                if (r.connectionState === 'connected') { this.activeMeterKey = k; break; }
+            }
+        }
+        this.isConnected = [...this.meterRegistry.values()].some(r => r.connectionState === 'connected');
+    };
+
+    // Readings the host already had, placed on this window's clock.
+    P._hostBackfill = function(record, history, maxPowerW = 0) {
+        if (!record.state || !Array.isArray(history) || history.length === 0) return;
+        const offset = Date.now() - history[history.length - 1].t;
+        const clip = v => {
+            const n = Number.parseFloat(v) || 0;
+            return maxPowerW > 0 ? Math.min(Math.max(0, n), maxPowerW) : Math.max(0, n);
+        };
+        record.state.history = history.map(p => {
+            const point = { t: p.t + offset };
+            POWER_METRICS.forEach(m => { point[m] = clip(p[m]); });
+            return point;
+        });
+    };
+
+    P._hostRefreshFacts = async function(key) {
+        const quiet = { quiet: true };
+        const steps = ['refreshDeviceIdentity', 'loadDeviceName', 'refreshElementProfiles', 'refreshPowerInfo', 'refreshCfgBrightness', 'refreshCfgAvgw'];
+        for (const step of steps) {
+            const record = this.meterRegistry.get(key);
+            if (!record?.isHosted || record.connectionState !== 'connected') return;
+            try { await this[step](key, quiet); } catch (_) { /* shown on the card by the step itself */ }
+        }
+    };
+
+    P._hostConnected = function(record, view, history) {
+        const key = record.key;
+        if (!record.state) {
+            record.state = this._seedMeterStateFromPrefs(key, this.createMeterState());
+            const layout = this._resolveMeterCardLayout(record);
+            record.state.cardLayout = layout;
+            if (layout !== 'dual') this._setMeterCardLayout(key, layout);
+        }
+        record.state.protocolVersion = view.protocolVersion === '1' ? '1' : '2';
+        record.protocolVersion = record.state.protocolVersion;
+        if (Number.isFinite(this._hostRateMs)) record.state.pollIntervalMs = this._hostRateMs;
+        record.state.consecutiveFailures = 0;
+        record.connectionState = 'connected';
+        if (!this.activeMeterKey) this.activeMeterKey = key;
+        this.isConnected = true;
+        if (history) this._hostBackfill(record, history, view.maxPowerW || 0);
+
+        this.appendOutput?.(`Connected to ${record.portPath}`);
+        this.announce?.(`Connected to ${record.friendlyName || 'DWM V2'}`);
+        this.updateMeterCardUI?.(key);
+        if (typeof this._fwOnReconnected === 'function') this._fwOnReconnected(key);
+        this._autoQueryMeterOnConnect?.(key);
+        if (this.config?.globalAutoStartPolling !== false) this.startMeterMonitoring?.(key);
+    };
+
+    // One meter as the host now describes it.
+    P._hostApplyView = function(view, options = {}) {
+        if (!view || typeof view.key !== 'string') return;
+        const key = view.key;
+        let record = this.meterRegistry.get(key);
+        if (record && !record.isHosted) return; // not ours to change
+        if (!record) {
+            record = this.upsertMeterRecord(key, { path: view.portPath, serialNumber: view.serialNumber });
+            record.isHosted = true;
+            record.connectionState = 'available';
+            if (!options.deferBoard) this.refreshMeterBoard?.();
+        }
+
+        const previous = record.hostView;
+        record.hostView = view;
+        record.portPath = view.portPath;
+        record.lastSeenAt = Date.now();
+        if (view.serialNumber) record.serialNumber = view.serialNumber;
+        if (view.uid) record.apiUid = view.uid;
+        if (view.reading) record.hostReading = view.reading;
+
+        const target = CARD_STATE[view.state] || 'available';
+        const was = record.connectionState;
+        if (target === 'connected') {
+            if (was !== 'connected') {
+                this._hostConnected(record, view, options.history);
+                return;
+            }
+            if (previous && previous.historyEpoch !== view.historyEpoch && record.state) record.state.history = [];
+            if (factsKey(previous) !== factsKey(view)) this._hostRefreshFacts(key);
+            return;
+        }
+        if (was === target) return;
+
+        if (was === 'connected') this.stopMeterMonitoring?.(key, true);
+        record.connectionState = target;
+        if (target === 'disconnected') {
+            record.hostReading = null;
+            this.resetMeterReadings?.(key);
+            this.appendOutput?.(`Disconnected from ${record.portPath}`);
+            this.announce?.(`Disconnected from ${record.friendlyName || 'DWM V2'}`);
+        } else if (target === 'not-configured') {
+            this.appendOutput?.(`Device at ${record.portPath} did not respond to API probe — not configured for API.`);
+            this.announce?.(`${record.friendlyName || 'DWM V2'} is not configured for the API`, { assertive: true });
+        }
+        this._hostFixActive();
+        this.updateMeterCardUI?.(key);
+    };
+
+    // The whole list: add what is new, drop what is gone.
+    P._hostSyncMeters = function(list, history = {}) {
+        const views = (Array.isArray(list) ? list : []).filter(v => v && typeof v.key === 'string');
+        const seen = new Set(views.map(v => v.key));
+
+        for (const [key, record] of [...this.meterRegistry]) {
+            if (!record.isHosted || seen.has(key)) continue;
+            if (this.isMeterHeldForFirmwareUpdate?.(record)) continue;
+            if (record.connectionState === 'connected') this.stopMeterMonitoring?.(key, true);
+            this._hostCloseRawPort(record);
+            this.meterRegistry.delete(key);
+            this.appendOutput?.(`Meter removed: ${record.portPath}`);
+        }
+
+        // Cards first, then state: a card must exist before a meter can show as connected.
+        for (const view of views) {
+            if (this.meterRegistry.has(view.key)) continue;
+            const record = this.upsertMeterRecord(view.key, { path: view.portPath, serialNumber: view.serialNumber });
+            record.isHosted = true;
+            record.connectionState = 'available';
+        }
+        this._hostFixActive();
+        this.refreshMeterBoard?.();
+        for (const view of views) this._hostApplyView(view, { history: history[view.key], deferBoard: true });
+    };
+
+    P._hostOnReading = function(key, reading) {
+        const record = this.meterRegistry.get(key);
+        if (!record?.isHosted || !reading) return;
+        record.hostReading = reading;
+        if (record.connectionState !== 'connected' || !record.state?.monitorActive) return;
+        this._hostRender(key);
+    };
+
+    P._hostRender = function(key) {
+        return this.refreshPowerSnapshot(key, { quiet: true }).then(() => {
+            const record = this.meterRegistry.get(key);
+            if (!record?.state) return;
+            record.state.consecutiveFailures = 0;
+            record.state.lastSuccessfulPoll = Date.now();
+            this.setMeterStatus(key, `${record.state.pollIntervalMs}ms polling active. Snapshot data is updating live.`, 'active');
+        }).catch(() => { /* refreshPowerSnapshot has shown it on the card */ });
+    };
+
+    P._hostShowRate = function() {
+        const input = document.getElementById('global-timing-ms');
+        if (input && document.activeElement !== input && Number.isFinite(this._hostRateMs)) input.value = String(this._hostRateMs);
+    };
+
+    P._hostApplyRate = function(ms) {
+        if (!Number.isFinite(ms)) return;
+        this._hostRateMs = ms;
+        for (const record of this._hostRecords()) {
+            if (record.state) record.state.pollIntervalMs = ms;
+        }
+        // On the host computer the rate is this window's own setting, so it is kept.
+        if (this.hostIsThisComputer && this.config && this.config.globalSampleIntervalMs !== ms) {
+            this.config.globalTimingMs = ms;
+            this.config.globalSampleIntervalMs = ms;
+            this.saveConfig?.();
+        }
+        this._hostShowRate();
+    };
+
+    P._hostCloseRawPort = function(record) {
+        if (!record || !record._hostRawOpen) return;
+        record._hostRawOpen = false;
+        try { Promise.resolve(api().closeSerialPort?.(record.portPath)).catch(() => {}); } catch (_) { /* already gone */ }
+    };
+
+    // The host polls: let go of any meter this window had opened itself, then show the host's.
+    P._hostEnter = async function(snapshot) {
+        for (const [key, record] of [...this.meterRegistry]) {
+            if (record.isDemo || record.isHosted) continue;
+            this.stopMeterMonitoring?.(key, true);
+            if (record.connectionState === 'connected') {
+                try { await api().closeSerialPort(record.portPath); } catch (_) { /* already closed */ }
+            }
+            this.meterRegistry.delete(key);
+        }
+        const entering = this.hostPollingMode !== 'host';
+        this.hostPollingMode = 'host';
+        this._hostApplyRate(snapshot.rateMs);
+        this._hostSyncMeters(snapshot.meters, snapshot.history || {});
+        if (entering) this.appendOutput?.('Meters are polled by the host computer; this window is watching.');
+
+        // The host computer's own window carries its saved refresh rate across restarts.
+        const saved = Number.parseInt(this.config?.globalSampleIntervalMs, 10);
+        if (entering && this.hostIsThisComputer && Number.isFinite(saved) && saved >= 10 && saved <= 2000 && saved !== snapshot.rateMs) {
+            try { await api().metersSetRate(saved); } catch (_) { /* keeps the host's rate */ }
+        }
+    };
+
+    // This window polls, as it always has.
+    P._hostLeave = function() {
+        const was = this.hostPollingMode;
+        const hosted = this._hostRecords();
+        for (const record of hosted) {
+            if (record.connectionState === 'connected') this.stopMeterMonitoring?.(record.key, true);
+            this._hostCloseRawPort(record);
+            this.meterRegistry.delete(record.key);
+        }
+        this.hostPollingMode = 'local';
+        this._hostRateMs = undefined;
+        if (hosted.length) {
+            this._hostFixActive();
+            this.refreshMeterBoard?.();
+        }
+        if (was === 'host') this.appendOutput?.('The host computer stopped polling; this window polls the meters itself.');
+        if (was !== 'local') this.scanAndSyncMeters?.({ allowAutoConnect: true });
+    };
+
+    P._hostSubscribe = async function() {
+        const res = await api().metersSubscribe({ historyMs: BACKFILL_MS });
+        if (res && res.success && res.enabled) await this._hostEnter(res);
+        else this._hostLeave();
+        return this._hostActive();
+    };
+
+    P._hostOnEvent = function(event) {
+        if (!event || typeof event !== 'object') return;
+        if (event.type === 'enabled') {
+            if (event.enabled) this._hostSubscribe().catch(error => this.appendOutput?.(`Could not follow the host: ${error.message}`));
+            else this._hostLeave();
+            this._hostSyncSetting?.(event.enabled === true);
+            return;
+        }
+        if (!this._hostActive()) return;
+        switch (event.type) {
+            case 'meters': this._hostSyncMeters(event.meters); break;
+            case 'meter': this._hostApplyView(event.meter); break;
+            case 'reading': this._hostOnReading(event.key, event.reading); break;
+            case 'rate': this._hostApplyRate(event.rateMs); break;
+            default: break;
+        }
+    };
+
+    // Called once at startup, before meter discovery starts.
+    P.setupHostPolling = function() {
+        const a = api();
+        if (typeof a.metersSubscribe !== 'function') {
+            this.hostPollingMode = 'local';
+            return Promise.resolve(false);
+        }
+        this.hostPollingMode = 'pending';
+        if (typeof a.onMetersEvent === 'function') a.onMetersEvent(event => this._hostOnEvent(event));
+
+        // Only the host computer's own window can say who polls; a browser is told.
+        const want = this.config?.hostPolling === true;
+        const decide = typeof a.metersSetEnabled === 'function'
+            ? Promise.resolve().then(() => a.metersSetEnabled(want)).catch(() => null)
+            : Promise.resolve(null);
+        this._hostReady = decide
+            .then(res => {
+                this.hostIsThisComputer = Boolean(res && res.success);
+                return this._hostSubscribe();
+            })
+            .catch(error => {
+                this.appendOutput?.(`Could not ask the host who polls the meters: ${error.message}`);
+                this._hostLeave();
+                return false;
+            });
+        return this._hostReady;
+    };
+
+    // The Settings switch (host computer only).
+    P.setHostPolling = async function(on) {
+        const want = on === true;
+        if (!this.config) this.config = {};
+        const a = api();
+        if (typeof a.metersSetEnabled !== 'function') return false;
+        const res = await a.metersSetEnabled(want);
+        if (!res || !res.success) {
+            this.appendOutput?.(res?.error || 'Could not change who polls the meters.');
+            return false;
+        }
+        this.config.hostPolling = want;
+        this.saveConfig?.();
+        this.announce?.(want ? 'This computer now polls the meters' : 'This window now polls the meters');
+        return true;
+    };
+
+    P._hostSyncSetting = function(enabled) {
+        const box = document.getElementById('control-host-polling');
+        if (box) box.checked = enabled;
+    };
+
+    // ─── Wrap the entry points that would otherwise reach for a serial port ───
+
+    const origSend = P.sendApiCommand;
+    P.sendApiCommand = async function(key, command, fields = {}, options = {}) {
+        const record = this.meterRegistry.get(key);
+        if (!record?.isHosted) return origSend.call(this, key, command, fields, options);
+        if (record.connectionState !== 'connected' || !record.state) throw new Error('Device is not connected');
+        return this._hostHandleCommand(record, command, fields);
+    };
+
+    const origScan = P.scanAndSyncMeters;
+    P.scanAndSyncMeters = async function(options) {
+        if (this.hostPollingMode === 'pending' || this.hostPollingMode === 'host') return undefined;
+        return origScan.call(this, options);
+    };
+
+    const origStart = P.startMeterMonitoring;
+    P.startMeterMonitoring = async function(key) {
+        const record = this.meterRegistry.get(key);
+        if (!record?.isHosted) return origStart.call(this, key);
+        if (!record.state || record.state.monitorActive || record.connectionState !== 'connected') return undefined;
+        record.state.monitorActive = true;
+        this.updateMeterCardUI(key);
+        if (record.hostReading) this._hostRender(key);
+        return undefined;
+    };
+
+    P._hostAsk = async function(key, run) {
+        try {
+            const res = await run();
+            if (!res || res.success !== true) {
+                this.setMeterStatus(key, res?.error || 'The host did not accept the request.', 'warning');
+                return;
+            }
+            if (res.meter) this._hostApplyView(res.meter);
+        } catch (error) {
+            this.setMeterStatus(key, error.message, 'error');
+        }
+    };
+
+    const origConnect = P.connectMeter;
+    P.connectMeter = async function(key, options) {
+        if (!this.meterRegistry.get(key)?.isHosted) return origConnect.call(this, key, options);
+        if (options?.autoConnect) return undefined; // the host connects by itself
+        return this._hostAsk(key, () => api().meterConnect(key));
+    };
+
+    const origDisconnect = P.disconnectMeter;
+    P.disconnectMeter = async function(key) {
+        if (!this.meterRegistry.get(key)?.isHosted) return origDisconnect.call(this, key);
+        return this._hostAsk(key, () => api().meterDisconnect(key));
+    };
+
+    const origWatchdog = P._triggerMeterWatchdogReconnect;
+    P._triggerMeterWatchdogReconnect = async function(key) {
+        const record = this.meterRegistry.get(key);
+        if (record?.isHosted) {
+            if (record.state) record.state.consecutiveFailures = 0;
+            return undefined; // the host reconnects
+        }
+        return origWatchdog.call(this, key);
+    };
+
+    // A raw command still goes to the port as typed (and, from a browser, still needs
+    // the "send raw commands" switch): this window opens the port alongside the host.
+    const origRaw = P.sendRawMeterCommand;
+    P.sendRawMeterCommand = async function(key) {
+        const record = this.meterRegistry.get(key);
+        if (record?.isHosted && record.connectionState === 'connected' && !record._hostRawOpen) {
+            const opened = await api().openSerialPort(record.portPath, 115200);
+            if (!opened || !opened.success) {
+                this.setMeterStatus(key, `Raw send failed: ${opened?.error || 'could not open the port'}`, 'error');
+                return undefined;
+            }
+            record._hostRawOpen = true;
+        }
+        return origRaw.call(this, key);
+    };
+
+    const origTiming = P._applyGlobalTimingMs;
+    P._applyGlobalTimingMs = function(ms, options = {}) {
+        if (!this._hostActive()) return origTiming.call(this, ms, options);
+        if (!Number.isFinite(ms) || ms < 10 || ms > 2000) return undefined;
+        if (options.persist === false) return undefined; // start-up replay of this window's own setting
+        Promise.resolve()
+            .then(() => api().metersSetRate(ms))
+            .then(res => {
+                if (res && res.success) return;
+                this.appendOutput?.(`Refresh rate not changed: ${res?.error || 'the host did not accept it'}`);
+                this._hostShowRate();
+            })
+            .catch(error => {
+                this.appendOutput?.(`Refresh rate not changed: ${error.message}`);
+                this._hostShowRate();
+            });
+        return undefined;
+    };
+
+    const origGetTiming = P._getGlobalTimingMs;
+    P._getGlobalTimingMs = function() {
+        if (this._hostActive() && Number.isFinite(this._hostRateMs)) return this._hostRateMs;
+        return origGetTiming.call(this);
+    };
+})();

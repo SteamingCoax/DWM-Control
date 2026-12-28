@@ -169,6 +169,12 @@
     const smoothingPct = this._getGlobalGaugeSmoothing();
     const debugLoggingEnabled = this.config?.globalDebugLoggingEnabled === true;
     const autoStart = this.config?.globalAutoStartPolling !== false;
+    // Who polls is the host computer's choice; a browser is shown it and cannot change it.
+    const hostPollingOn = this.hostPollingMode === 'host' || (this.hostPollingMode !== 'local' && this.config?.hostPolling === true);
+    const hostPollingMine = this.hostIsThisComputer === true;
+    const hostPollingHelp = hostPollingMine
+      ? 'This computer reads each meter once and every window or browser watches, so more viewers do not add traffic to a meter. Off by default while it is being tested.'
+      : `Set on the host computer. It is ${hostPollingOn ? 'on' : 'off'}.`;
     return `<div class="sv-props-section">
                         <div class="sv-props-title">Meters</div>
                         <div class="sv-props-field">
@@ -183,6 +189,10 @@
                         </div>
                         <div class="sv-props-field">
                             <label class="sv-props-label" for="global-auto-start-polling"><input type="checkbox" id="global-auto-start-polling"${autoStart ? ' checked' : ''}> Start polling automatically when a meter connects</label>
+                        </div>
+                        <div class="sv-props-field">
+                            <label class="sv-props-label" for="control-host-polling"><input type="checkbox" id="control-host-polling" aria-describedby="control-host-polling-help"${hostPollingOn ? ' checked' : ''}${hostPollingMine ? '' : ' disabled'}> Let this computer poll the meters (beta)</label>
+                            <p class="settings-help" id="control-host-polling-help">${hostPollingHelp}</p>
                         </div>
                         <div class="sv-props-field">
                             <label class="sv-props-label" for="global-board-layout">Board Layout</label>
@@ -251,6 +261,18 @@
           return;
         }
         this._applyGlobalTimingMs(ms, { persist: true, restartTimers: true });
+      });
+    }
+
+    const hostPollingBox = document.getElementById('control-host-polling');
+    if (hostPollingBox && typeof this.setHostPolling === 'function') {
+      hostPollingBox.addEventListener('change', () => {
+        const want = Boolean(hostPollingBox.checked);
+        hostPollingBox.disabled = true;
+        this.setHostPolling(want)
+          .then((changed) => { if (!changed) hostPollingBox.checked = !want; })
+          .catch(() => { hostPollingBox.checked = !want; })
+          .finally(() => { hostPollingBox.disabled = this.hostIsThisComputer !== true; });
       });
     }
 
