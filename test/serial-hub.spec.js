@@ -431,7 +431,9 @@ describe('identical readings: nobody is left without an answer', () => {
         const req = `${id}${round}`;
         const met = metrics[Math.floor(random() * metrics.length)];
         asked[id].set(req, met);
-        writes.push(hub.write(id, PORT, frame('pwr.get', req, `met=${met}`)));
+        const write = hub.write(id, PORT, frame('pwr.get', req, `met=${met}`));
+        write.catch(() => {}); // d's queued writes are refused when it closes at round 30; counted below
+        writes.push(write);
       }
       if (round === 30) { await hub.close('d', PORT); await hub.open('d', PORT); }
       await sleep(Math.floor(random() * 6));
@@ -548,7 +550,7 @@ describe('a meter that goes away', () => {
     await hub.open('a', PORT); await hub.open('b', PORT);
     meter.silent = true;
     await hub.write('a', PORT, frame('pwr.snap', 1));
-    await sleep(45);
+    await sleep(90)   // well past staleAfterMs, whatever the clock's resolution;
     await hub.close('a', PORT);          // the watchdog: close, then open again
     await hub.open('a', PORT);
     assert.equal(manager.openCount.get(PORT), 2, 'the transport was really reopened');
