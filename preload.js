@@ -24,6 +24,24 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('serial-data', listener);
   },
   
+  // The host's own poller: subscribe, be sent events, ask for changes by name
+  metersSubscribe: (opts) => ipcRenderer.invoke('meters-subscribe', opts),
+  metersUnsubscribe: () => ipcRenderer.invoke('meters-unsubscribe'),
+  metersSetRate: (rateMs) => ipcRenderer.invoke('meters-set-rate', { rateMs }),
+  meterRefresh: (key) => ipcRenderer.invoke('meter-refresh', { key }),
+  meterSetConfig: (opts) => ipcRenderer.invoke('meter-set-config', opts),
+  meterRename: (key, name) => ipcRenderer.invoke('meter-rename', { key, name }),
+  meterSave: (key) => ipcRenderer.invoke('meter-save', { key }),
+  meterIdentify: (key) => ipcRenderer.invoke('meter-identify', { key }),
+  meterRestart: (key) => ipcRenderer.invoke('meter-restart', { key }),
+  meterConnect: (key) => ipcRenderer.invoke('meter-connect', { key }),
+  meterDisconnect: (key) => ipcRenderer.invoke('meter-disconnect', { key }),
+  onMetersEvent: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('meters-event', listener);
+    return () => ipcRenderer.removeListener('meters-event', listener);
+  },
+
   // De-Embed functionality
   polynomialRegression: (data) => ipcRenderer.invoke('polynomial-regression', data),
   
@@ -107,7 +125,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Remove listeners — restricted to known safe channels
   removeAllListeners: (channel) => {
     const ALLOWED_CHANNELS = [
-      'serial-data', 'upload-progress', 'update-available', 'update-not-available',
+      'serial-data', 'meters-event', 'upload-progress', 'update-available', 'update-not-available',
       'update-error', 'update-download-progress', 'update-downloaded',
       'menu-sv-save', 'menu-sv-new-ws', 'menu-sv-workspaces',
       'menu-sv-import-ws', 'menu-sv-export-ws',
