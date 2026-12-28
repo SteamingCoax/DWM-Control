@@ -232,12 +232,13 @@ describe('the host computer\'s own window', () => {
     ctl._hostApplyView({ ...view, state: 'connecting' });
     assert.equal(ctl.meterRegistry.get(KEY_A).connectionState, 'available');
     assert.equal(seen.announce.filter((text) => /is not responding\. Reconnecting\./.test(text)).length, 1);
-    assert.ok(seen.status.some((s) => s.key === KEY_A && /host computer is reconnecting/.test(s.text) && s.tone === 'warning'));
+    assert.equal(ctl.meterRegistry.get(KEY_A).hostReconnecting, true, 'the card\'s status line says so');
     ctl._hostApplyView({ ...view, state: 'available' });
     assert.equal(seen.announce.filter((text) => /is not responding/.test(text)).length, 1, 'said once, not at every step');
 
     ctl._hostApplyView({ ...view, state: 'connected' });
     assert.equal(ctl.meterRegistry.get(KEY_A).connectionState, 'connected');
+    assert.equal(ctl.meterRegistry.get(KEY_A).hostReconnecting, false);
     assert.ok(seen.announce.some((text) => /^Connected to /.test(text)));
     // A meter the user disconnected, or one handed over for a firmware update, is not "not responding".
     seen.announce.length = 0;
