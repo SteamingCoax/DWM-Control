@@ -38,8 +38,7 @@ function makeCtl(record, extra = {}) {
     _a11yOnDfuResult(ok, msg) { calls.a11yResult.push([ok, msg]); },
     sendApiCommand: async (key, cmd) => {
       calls.send.push(cmd);
-      if (cmd === 'sys.fw') return { fver: 'FW: 2.6.5' };
-      return {};
+      return cmd === 'sys.fw' ? { fver: 'FW: 2.6.5' } : {};
     },
     ...extra,
   });
@@ -56,7 +55,7 @@ before(() => { loadRenderer(); });
 beforeEach(() => {
   els = {};
   progressCb = null;
-  calls = { send: [], download: 0, dfu: 0, upload: [], close: 0, a11yProgress: [], a11yResult: [] };
+  calls = { send: [], dfuEntered: [], download: 0, dfu: 0, upload: [], a11yProgress: [], a11yResult: [] };
   document.getElementById = (id) => el(id);
   api = {
     getLatestFirmwareVersion: async () => ({ tag_name: 'v2.7.0' }),
@@ -72,8 +71,7 @@ beforeEach(() => {
       return { success: true, output: '' };
     },
     onUploadProgress: (cb) => { progressCb = cb; return () => { progressCb = null; }; },
-    closeSerialPort: async () => { calls.close++; return { success: true }; },
-    getSerialPorts: async () => ({ success: true, ports: [] }),
+    meterEnterDfu: async (key) => { calls.dfuEntered.push(key); return { success: true }; },
   };
   window.electronAPI = api;
   mock.timers.enable({ apis: ['setTimeout'] });
@@ -149,8 +147,7 @@ describe('runInlineFirmwareUpdate', () => {
     await run;
 
     assert.equal(calls.download, 1);
-    assert.ok(calls.send.includes('sys.dfu'));
-    assert.equal(calls.close, 1);
+    assert.deepEqual(calls.dfuEntered, [KEY], 'the host was asked once');
     assert.equal(calls.dfu, 3, 'polled until the third call returned a device');
     assert.equal(calls.upload.length, 1);
     assert.equal(calls.upload[0].hexFilePath, '/Users/x/Downloads/DWM-Control-Firmware/fw.hex');
@@ -238,12 +235,12 @@ describe('runInlineFirmwareUpdate', () => {
     await advance(6000);
     await run;
     fail = false;
-    calls.send = [];
+    calls.dfuEntered = [];
     run = ctl.runInlineFirmwareUpdate(KEY);
     await advance(3000);
     await run;
     assert.equal(calls.download, 1);
-    assert.ok(!calls.send.includes('sys.dfu'));
+    assert.deepEqual(calls.dfuEntered, []);
     assert.equal(record.state.fwUpdate.stage, 'done');
   });
 
@@ -268,17 +265,30 @@ describe('runInlineFirmwareUpdate', () => {
     assert.equal(record.state.fwUpdate.stage, 'error');
     assert.match(status(), /download failed/i);
     assert.equal(record.connectionState, 'connected');
-    assert.ok(!calls.send.includes('sys.dfu'));
+    assert.deepEqual(calls.dfuEntered, []);
+  });
+
+  it('stops with the reason when the host refuses update mode', async () => {
+    const record = makeRecord();
+    readyForUpdate(record);
+    api.meterEnterDfu = async () => ({ success: false, notAllowed: true, error: 'updating firmware is turned off on the host' });
+    const ctl = makeCtl(record);
+    await ctl.runInlineFirmwareUpdate(KEY);
+    assert.equal(record.state.fwUpdate.stage, 'error');
+    assert.match(status(), /turned off on the host/);
+    assert.equal(record.connectionState, 'connected');
+    assert.equal(calls.dfu, 0, 'nothing is waited for');
   });
 
   it('simulates the update on a demo meter without touching DFU', async () => {
-    const record = makeRecord({ isDemo: true });
+    const record = makeRecord({ isHostedDemo: true });
     readyForUpdate(record);
     const ctl = makeCtl(record);
     const run = ctl.runInlineFirmwareUpdate(KEY);
     await advance(4000);
     await run;
     assert.equal(calls.dfu, 0);
+    assert.deepEqual(calls.dfuEntered, []);
     assert.equal(calls.upload.length, 0);
     assert.equal(record.state.fwUpdate.stage, 'done');
     assert.equal(progress(), '100');
@@ -301,22 +311,21 @@ describe('meter card while updating', () => {
   it('connect and disconnect are no-ops while updating', async () => {
     const record = makeRecord({ connectionState: 'updating' });
     record.state.fwUpdate = { stage: 'uploading', version: '2.7.0' };
-    let opened = 0;
-    api.openSerialPort = async () => { opened++; return { success: true }; };
+    let asked = 0;
+    api.meterConnect = api.meterDisconnect = async () => { asked++; return { success: true }; };
     const ctl = makeCtl(record);
     await ctl.connectMeter(KEY);
     await ctl.disconnectMeter(KEY);
-    assert.equal(opened, 0);
-    assert.equal(calls.close, 0);
+    assert.equal(asked, 0);
     assert.equal(record.connectionState, 'updating');
   });
 
-  it('holds the record through the update so discovery does not drop the card', () => {
+  it('holds the record through this window\'s own update, and not for anything else', () => {
     const ctl = makeControlStub();
-    assert.equal(ctl.isMeterHeldForFirmwareUpdate({ connectionState: 'updating' }), true);
-    assert.equal(ctl.isMeterHeldForFirmwareUpdate({ connectionState: 'available', state: { fwUpdate: { stage: 'done', doneAt: Date.now() } } }), true);
-    assert.equal(ctl.isMeterHeldForFirmwareUpdate({ connectionState: 'available', state: { fwUpdate: { stage: 'idle' } } }), false);
-    assert.equal(ctl.isMeterHeldForFirmwareUpdate({ connectionState: 'connected', state: {} }), false);
+    assert.equal(ctl._hostHeldForUpdate({ connectionState: 'updating', state: { fwUpdate: { stage: 'waiting-dfu', dfuSent: true } } }), true);
+    assert.equal(ctl._hostHeldForUpdate({ connectionState: 'available', state: { fwUpdate: { stage: 'done', dfuSent: true, doneAt: Date.now() } } }), true);
+    assert.equal(ctl._hostHeldForUpdate({ connectionState: 'updating', state: {} }), false, 'an update someone else started');
+    assert.equal(ctl._hostHeldForUpdate({ connectionState: 'available', state: { fwUpdate: { stage: 'idle' } } }), false);
   });
 });
 

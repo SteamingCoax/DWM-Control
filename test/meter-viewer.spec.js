@@ -40,8 +40,9 @@ describe('viewer interface: the desktop window', () => {
   });
   after(async () => { await s.stop(); });
 
-  it('is told the host is not polling until it is turned on', async () => {
-    assert.equal(s.core.hostPolling, false);
+  it('is told when the host is not polling', async () => {
+    await s.core.setHostPolling(false);
+    s.meters[0].frames.length = 0;
     const reply = await viewer.call('meters-subscribe');
     assert.deepEqual(reply, { success: true, enabled: false, rateMs: 20, demo: false, meters: [], history: {} });
     assert.deepEqual(await viewer.call('meter-save', { key: KEY_A }), { success: false, error: 'The host is not polling meters', code: 'NOT_RUNNING' });
@@ -174,7 +175,6 @@ describe('viewer interface: a browser on the network', () => {
 
   it('view only: can watch, cannot change anything', async () => {
     s = await start();
-    await s.core.setHostPolling(true);
     await bothConnected(s.core);
     const browser = await TestBrowser.signIn(s.origin, s.password);
     await browser.openEvents();
@@ -199,7 +199,6 @@ describe('viewer interface: a browser on the network', () => {
 
   it('with "change meter settings" on: settings yes, restart still no', async () => {
     s = await start({ permissions: { meterSettings: true } });
-    await s.core.setHostPolling(true);
     await bothConnected(s.core);
     const browser = await TestBrowser.signIn(s.origin, s.password);
     assert.equal((await browser.rpc('meter-set-config', { key: KEY_A, name: 'bright', value: 3 })).meter.brightness, 3);
@@ -212,7 +211,6 @@ describe('viewer interface: a browser on the network', () => {
 
   it('with "restart a meter" on: restart yes, settings no', async () => {
     s = await start({ permissions: { meterRestart: true } });
-    await s.core.setHostPolling(true);
     await bothConnected(s.core);
     const browser = await TestBrowser.signIn(s.origin, s.password);
     assert.deepEqual(await browser.rpc('meter-restart', { key: KEY_A }), { success: true });
@@ -221,7 +219,6 @@ describe('viewer interface: a browser on the network', () => {
 
   it('stops being sent events when its tab goes away', async () => {
     s = await start();
-    await s.core.setHostPolling(true);
     await bothConnected(s.core);
     const browser = await TestBrowser.signIn(s.origin, s.password);
     await browser.openEvents();

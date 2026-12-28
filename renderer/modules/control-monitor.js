@@ -5,153 +5,27 @@
         return;
     }
 
+    // Showing a meter's readings on its card. The host reads the meter either way; its
+    // readings arrive as events (host-meters.js) and are drawn while this is on.
     DWMControl.prototype.startMeterMonitoring = async function(key) {
         const record = this.meterRegistry.get(key);
         if (!record || !record.state || record.state.monitorActive || record.connectionState !== 'connected') return;
-
         record.state.monitorActive = true;
-
-        // Start-aligned scheduling: next poll fires pollIntervalMs after this poll STARTED,
-        // not after it finished. If the poll takes longer than the interval (e.g. slow device),
-        // the next poll fires immediately with 0ms delay — no overlap, no dropped cycles.
-        const runPollCycle = () => {
-            if (!record.state?.monitorActive) return;
-            const intervalMs = record.state.pollIntervalMs;
-            const cycleStart = Date.now();
-            this.pollMeterSnapshot(key).finally(() => {
-                if (!record.state?.monitorActive) return;
-                const elapsed = Date.now() - cycleStart;
-                const delay = Math.max(0, intervalMs - elapsed);
-                record.state.monitorTimer = window.setTimeout(runPollCycle, delay);
-            });
-        };
-
-        runPollCycle();
         this.updateMeterCardUI(key);
+        if (record.hostReading) this._hostRender(key);
     };
 
     DWMControl.prototype.stopMeterMonitoring = function(key, silent = false) {
         const record = this.meterRegistry.get(key);
         if (!record || !record.state) return;
         record.state.monitorActive = false;
-        if (record.state.monitorTimer) {
-            clearTimeout(record.state.monitorTimer);
-            record.state.monitorTimer = null;
-        }
         this.updateMeterCardUI(key);
         if (!silent) this.setMeterStatus(key, 'Snapshot polling stopped.', 'ready');
     };
 
-    DWMControl.prototype.pollMeterSnapshot = async function(key) {
-        const record = this.meterRegistry.get(key);
-        if (!record || !record.state || record.connectionState !== 'connected') return;
-
-        try {
-            await this.refreshPowerSnapshot(key, { quiet: true, pacingMs: 0 });
-            record.state.consecutiveFailures = 0;
-            record.state.lastSuccessfulPoll = Date.now();
-            const ms = record.state.pollIntervalMs;
-            this.setMeterStatus(key, `${ms}ms polling active. Snapshot data is updating live.`, 'active');
-        } catch (error) {
-            record.state.consecutiveFailures = (record.state.consecutiveFailures || 0) + 1;
-            this.setMeterStatus(key, `No response (${record.state.consecutiveFailures})…`, 'warning');
-            // After 3 consecutive timeouts, assume a remote reset and attempt to reconnect
-            if (record.state.consecutiveFailures >= 3 && !record._watchdogActive) {
-                this._triggerMeterWatchdogReconnect(key);
-            }
-        }
-    };
-
-    // Reconnect after remote firmware reset without erasing chart history
-    DWMControl.prototype._triggerMeterWatchdogReconnect = async function(key) {
-        const record = this.meterRegistry.get(key);
-        if (!record || record.connectionState !== 'connected' || record._watchdogActive) return;
-
-        record._watchdogActive = true;
-        const savedHistory  = record.state ? [...(record.state.history  || [])] : [];
-        const savedPollMs   = record.state ? (record.state.pollIntervalMs || 250) : 250;
-
-        this.appendOutput(`Watchdog: no response from ${record.portPath} — reconnecting…`);
-        this.setMeterStatus(key, 'No response — reconnecting…', 'warning');
-        this.announce(`${record.friendlyName || 'DWM V2'} not responding, reconnecting`, { assertive: true });
-
-        this.stopMeterMonitoring(key, true);
-        try { await window.electronAPI.closeSerialPort(record.portPath); } catch (_) {}
-
-        record.connectionState = 'available';
-        this.updateMeterCardUI(key);
-
-        const delayMs = 1500;
-        const retryDelayMs = 2500;
-        const maxAttempts = 6;
-        let attempts = 0;
-
-        await new Promise(resolve => setTimeout(resolve, delayMs));
-
-        const attempt = async () => {
-            if (!this.meterRegistry.has(key)) {
-                // Meter was removed from registry during the wait — abort
-                record._watchdogActive = false;
-                return;
-            }
-            attempts++;
-            try {
-                const result = await window.electronAPI.openSerialPort(record.portPath, 115200);
-                if (result.success) {
-                    // Restore state, keeping chart history
-                    record.state = this.createMeterState();
-                    record.state.history       = savedHistory;
-                    record.state.pollIntervalMs = savedPollMs;
-                    const prefs = this.config?.meterCards?.[key] || {};
-                    if (prefs.viewMode === 'meters' || prefs.viewMode === 'history') {
-                        record.state.viewMode = prefs.viewMode;
-                    }
-                    if (typeof prefs.cardLayout === 'string' && prefs.cardLayout) {
-                        record.state.cardLayout = prefs.cardLayout;
-                    }
-                    if (Number.isFinite(prefs.historyWindowMs) && prefs.historyWindowMs > 0) {
-                        record.state.historyWindowMs = prefs.historyWindowMs;
-                    }
-                    if (Array.isArray(prefs.historyLines) && prefs.historyLines.length > 0) {
-                        record.state.historyLines = [...prefs.historyLines];
-                    }
-                    record.connectionState = 'connected';
-                    record.lastSeenAt      = Date.now();
-                    record._watchdogActive  = false;
-                    this.isConnected = true;
-                    if (!this.activeMeterKey) this.activeMeterKey = key;
-                    this.updateMeterCardUI(key);
-                    this.appendOutput(`Watchdog: reconnected to ${record.portPath} (history preserved)`);
-                    this.announce(`Reconnected to ${record.friendlyName || 'DWM V2'}`);
-                    this._autoQueryMeterOnConnect(key);
-                    this.startMeterMonitoring(key);
-                } else if (attempts < maxAttempts) {
-                    this.setMeterStatus(key, `Reconnect attempt ${attempts}/${maxAttempts} failed…`, 'warning');
-                    setTimeout(attempt, retryDelayMs);
-                } else {
-                    record._watchdogActive = false;
-                    this.setMeterStatus(key, 'Auto-reconnect failed. Use Connect to retry.', 'error');
-                    this.announce(`Auto-reconnect to ${record.friendlyName || 'DWM V2'} failed`, { assertive: true });
-                }
-            } catch (err) {
-                if (attempts < maxAttempts) {
-                    setTimeout(attempt, retryDelayMs);
-                } else {
-                    record._watchdogActive = false;
-                    this.setMeterStatus(key, `Auto-reconnect failed: ${err.message}`, 'error');
-                    this.announce(`Auto-reconnect to ${record.friendlyName || 'DWM V2'} failed`, { assertive: true });
-                }
-            }
-        };
-
-        attempt();
-    };
-
     DWMControl.prototype.refreshPowerSnapshot = async function(key, options = {}) {
         try {
-            const cmdOptions = {};
-            if (Number.isFinite(options.pacingMs)) cmdOptions.pacingMs = options.pacingMs;
-            const response = await this.sendApiCommand(key, 'pwr.snap', {}, cmdOptions);
+            const response = await this.sendApiCommand(key, 'pwr.snap');
             // Expand compact d=CSV into named fields.
             // Fixed order: inst, avg, peak, max, min, dev, pvolt(mV), svolt(V)
             const D_KEYS = ['inst','avg','peak','max','min','dev','pvolt','svolt'];

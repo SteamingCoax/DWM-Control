@@ -25,12 +25,13 @@ Electron starts as plain Node and crashes on `app.getVersion()`.
 Two meters attached, ideally one on protocol 1 firmware and one on protocol 2.
 
 - [ ] Both meters are discovered and auto-connect within a few seconds.
-- [ ] Polling runs at the configured refresh rate with zero consecutive failures
-      on each meter for at least one minute.
+- [ ] Readings arrive at the configured refresh rate on each meter for at least one minute,
+      with no reconnects in the output log.
 - [ ] The protocol-1 meter negotiates `proto=1` via the fallback; the other stays on 2.
-- [ ] Identify pauses polling on that meter and polling resumes within 10 s.
-- [ ] Unplug one meter: its card shows disconnected, the other keeps polling.
-      Plug it back in: it reconnects on the same device key and polling resumes.
+- [ ] Identify blinks that meter's display, pauses updates on its card, and updates resume
+      within 10 s.
+- [ ] Unplug one meter: its card goes, the other keeps updating.
+      Plug it back in: it reconnects on the same device key and updates resume.
 - [ ] History view draws and follows live values.
 - [ ] Site View: the example workspace loads, a meter card bound to a live meter
       updates, save and reload of a workspace round-trips.
@@ -51,7 +52,7 @@ Two meters attached, ideally one on protocol 1 firmware and one on protocol 2.
 - [ ] Settings › Network: set a password, switch on; the addresses and fingerprint appear.
 - [ ] Phone and a second computer (Safari, Chrome, Firefox between them): certificate
       warning shows the same fingerprint, sign-in works, gauges live on both at once
-      while the host window keeps polling without timeouts.
+      while the host window stays live too.
 - [ ] All switches off: range change from the browser is refused with a notice and the
       meter does not change. Switch "Change meter settings" on: the same change goes
       through without reloading the browser.
@@ -62,14 +63,13 @@ Two meters attached, ideally one on protocol 1 firmware and one on protocol 2.
 - [ ] Raspberry Pi, no display: install the arm64 `.deb`, `dwm-control-server set-password`,
       enable the service, reboot, the page is reachable and the meter is live.
 
-### Host polling (Settings › Control › "Let this computer poll the meters")
+### Host polling (the host reads the meters, every window and browser watches)
 
 Run with two real meters, one of them on protocol 1 if available, and a second device
-signed in over the network. The switch is on by default; these are the checks that decide
-whether the old way (each window polling for itself) can be removed.
+signed in over the network. There is no switch: this is the only way meters are read.
 
-- [ ] Switch on: both cards stay live without a gap longer than a second or two, and the
-      output log says the host computer is polling.
+- [ ] Start the app: both cards go live within a few seconds, and the output log says
+      this computer is reading the meters (in a browser: that the host computer is).
 - [ ] Two viewers on one meter (the window and a browser): both show the same reading,
       and opening the browser does not change how often the meter's activity light blinks.
 - [ ] Refresh rate at both limits (10 ms and 2000 ms): readings follow, no failures are
@@ -87,9 +87,12 @@ whether the old way (each window polling for itself) can be removed.
       mode: finish the flash from the Firmware tab; the meter is polled again on its return.
 - [ ] Demo mode on: the two demo meters appear in the window and the browser; off: they
       go from both, real meters untouched.
-- [ ] Switch off again: the window polls for itself as before and the browser recovers.
-- [ ] Headless (`dwm-control-server run`): a browser shows live meters; with
-      `DWM_HOST_POLLING=0` the browser polls for itself as before.
+- [ ] A raw command from a card's details shows its reply while readings continue; from the
+      browser it is refused unless "Send raw commands" is on.
+- [ ] Restart a meter from its card: it returns to live readings by itself, history kept.
+- [ ] Headless (`dwm-control-server run`): a browser shows live meters. Stop and start the
+      server with the page open: the page recovers (after signing in again if asked).
+- [ ] Update from a version that had the switch turned off: the app reads the meters anyway.
 
 ## Tier 3: packaged build on this Mac (`npm run build:mac:unsigned`)
 

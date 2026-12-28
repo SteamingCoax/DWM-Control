@@ -301,16 +301,12 @@ const localContext = {
   send: sendToWindow,
 };
 
-// Whether this computer polls its meters itself (the Meter Host poller) is the host's
-// own choice: only this window can change it.
-ipcMain.handle('meters-set-enabled', async (_event, on) => {
-  try {
-    return { success: true, enabled: await getCore().setHostPolling(on === true) };
-  } catch (error) {
-    return { success: false, error: error.message };
-  }
-});
+// This computer reads its own meters, whether or not a window or browser is watching.
+function startHostPolling() {
+  getCore().setHostPolling(true).catch((error) => console.error('Could not start reading the meters:', error));
+}
 
+// Demo mode belongs to the host computer: only this window can change it.
 ipcMain.handle('meters-set-demo', async (_event, on) => {
   try {
     return { success: true, demo: getCore().setHostDemo(on === true) };
@@ -622,6 +618,7 @@ app.on('accessibility-support-changed', (_event, enabled) => {
 app.whenReady().then(() => {
   getCore().siteView.getRecent();
   buildAppMenu();
+  startHostPolling();
   startNetworkAccess();
   try {
     createWindow();

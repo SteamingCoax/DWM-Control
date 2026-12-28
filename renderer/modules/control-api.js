@@ -5,6 +5,8 @@
         return;
     }
     // ─── Serial I/O ───────────────────────────────────────────────────────────
+    // Only for raw commands: the host reads the meters (host-meters.js), so the one thing
+    // that arrives here is the reply to something typed into a card's raw command box.
 
     DWMControl.prototype.attachDeviceControlSerialListener = function() {
         if (this._serialListenerAttached || !window.electronAPI || !window.electronAPI.onSerialData) return;
@@ -44,31 +46,7 @@
         const record = this.meterRegistry.get(key);
         if (!record || !record.state) return;
 
-        if (!frame.req) {
-            if (frame.type === 'err') this.setMeterStatus(key, this.describeApiError(frame), 'error');
-            return;
-        }
-
-        const pending = record.state.pendingRequests.get(frame.req);
-        if (!pending) {
-            if (frame.type === 'err') this.setMeterStatus(key, this.describeApiError(frame), 'error');
-            return;
-        }
-
-        clearTimeout(pending.timeoutId);
-        record.state.pendingRequests.delete(frame.req);
-
-        if (frame.type === 'resp' && frame.status === 'ok') {
-            const record = this.meterRegistry.get(key);
-            if (record?.state && frame.proto) {
-                record.state.protocolVersion = window.DWMProtocol.isSupportedProto(frame.proto) ? String(frame.proto) : record.state.protocolVersion;
-            }
-            pending.resolve(frame);
-        } else {
-            const error = new Error(this.describeApiError(frame));
-            error.code = frame.code || null; // machine-readable; the message is for humans
-            pending.reject(error);
-        }
+        if (frame.type === 'err') this.setMeterStatus(key, this.describeApiError(frame), 'error');
     };
 
     DWMControl.prototype.parseApiFrame = function(line) {
@@ -81,78 +59,7 @@
         return frame;
     };
 
-    // ─── API command layer ────────────────────────────────────────────────────
-
-    DWMControl.prototype.sendApiCommand = async function(key, command, fields = {}, options = {}) {
-        const record = this.meterRegistry.get(key);
-        if (!record || record.connectionState !== 'connected' || !record.state) {
-            throw new Error('Device is not connected');
-        }
-
-        // Simulated meters (demo.js) answer in-process: no serial write, pacing or proto fallback.
-        if (record.isDemo) return this._demoHandleCommand(record, command, fields);
-
-        const state = record.state;
-        const allowLegacyFallback = options.allowLegacyFallback !== false;
-
-        const runCommand = async (protocolVersion) => {
-            const requestId = String(state.nextRequestId++);
-            const timeoutMs = options.timeoutMs || 2000;
-            const frame = this.buildApiFrame(command, requestId, fields, protocolVersion);
-            const globalPacing = Number.isFinite(this.config?.globalApiPacingMs) ? this.config.globalApiPacingMs : 100;
-            const pacingMs = Number.isFinite(options.pacingMs) ? Math.max(0, options.pacingMs) : globalPacing;
-            const prevMonitorBusy = Boolean(state.monitorBusy);
-
-            if (!prevMonitorBusy) state.monitorBusy = true;
-
-            try {
-                if (pacingMs > 0) await this._delayMs(pacingMs);
-
-                const responsePromise = new Promise((resolve, reject) => {
-                    const timeoutId = setTimeout(() => {
-                        state.pendingRequests.delete(requestId);
-                        reject(new Error(`${command} timed out after ${timeoutMs}ms`));
-                    }, timeoutMs);
-                    state.pendingRequests.set(requestId, { command, resolve, reject, timeoutId });
-                });
-
-                this.appendMeterDebug(key, 'TX', frame);
-                const writeResult = await this.writeSerialData(record.portPath, frame);
-                if (!writeResult || !writeResult.success) {
-                    const pending = state.pendingRequests.get(requestId);
-                    if (pending) {
-                        clearTimeout(pending.timeoutId);
-                        state.pendingRequests.delete(requestId);
-                    }
-                    throw new Error(writeResult?.error || `Failed to write ${command}`);
-                }
-
-                const response = await responsePromise;
-                if (response?.proto && window.DWMProtocol.isSupportedProto(response.proto)) {
-                    state.protocolVersion = String(response.proto);
-                }
-                return response;
-            } finally {
-                if (!prevMonitorBusy) state.monitorBusy = false;
-            }
-        };
-
-        const queue = state.apiCommandQueue || Promise.resolve();
-        const preferredProto = String(options.protocolVersion || state.protocolVersion || window.DWMProtocol.PROTOCOL_VERSION || '2');
-        const primaryCommand = queue.catch(() => {}).then(() => runCommand(preferredProto));
-        const finalCommand = allowLegacyFallback && preferredProto !== '1'
-            ? primaryCommand.catch(async error => {
-                const fallbackCode = /^ERR_(UNKNOWN_CMD|BAD_FRAME|BAD_ENUM)$/i.test(String(error?.code || ''));
-                const fallbackReason = fallbackCode || /timed out|Failed to write/i.test(error?.message || '');
-                if (!fallbackReason) throw error;
-                state.protocolVersion = '1';
-                return runCommand('1');
-            })
-            : primaryCommand;
-
-        state.apiCommandQueue = finalCommand.catch(() => {});
-        return finalCommand;
-    };
+    // ─── Raw commands ─────────────────────────────────────────────────────────
 
     DWMControl.prototype._decodeRawDebugCommand = function(value) {
         return String(value || '')
@@ -163,8 +70,14 @@
             .replace(/\\0/g, '\0');
     };
 
+    // Goes to the port as typed (and, from a browser, needs the "send raw commands"
+    // switch): this window opens the port alongside the host the first time.
     DWMControl.prototype.sendRawMeterCommand = async function(key) {
         const record = this.meterRegistry.get(key);
+        if (record?.isHostedDemo) {
+            this.setMeterStatus(key, 'Raw commands are not available on the host\'s demo meters.', 'warning');
+            return;
+        }
         if (!record || !record.state || record.connectionState !== 'connected') {
             this.setMeterStatus(key, 'Connect to this meter before sending a raw command.', 'warning');
             return;
@@ -178,6 +91,15 @@
         if (!rawValue.trim()) {
             this.setMeterStatus(key, 'Enter a raw command before sending.', 'warning');
             return;
+        }
+
+        if (!record._hostRawOpen) {
+            const opened = await window.electronAPI.openSerialPort(record.portPath, 115200);
+            if (!opened || !opened.success) {
+                this.setMeterStatus(key, `Raw send failed: ${opened?.error || 'could not open the port'}`, 'error');
+                return;
+            }
+            record._hostRawOpen = true; // closed by _hostCloseRawPort when the meter goes
         }
 
         const command = this._decodeRawDebugCommand(rawValue);
@@ -215,41 +137,41 @@
         const sid = this.meterSafeId(key);
         const statusEl = document.getElementById(`meter-${sid}-sys-status`);
         try {
-            // Fire-and-forget: the device may reset before the response arrives
-            this.sendApiCommand(key, 'sys.rst', {}, { timeoutMs: 1000 }).catch(() => {});
+            await this.sendApiCommand(key, 'sys.rst');
             if (statusEl) statusEl.textContent = 'Reboot command sent — waiting for reconnect…';
             this.setMeterStatus(key, 'sys.rst sent. Waiting for device to come back…', 'warning');
-            // Watchdog will handle reconnection naturally
+            // The host reconnects; the card follows it.
         } catch (err) {
             if (statusEl) statusEl.textContent = `Reboot failed: ${err.message}`;
             this.setMeterStatus(key, `sys.rst failed: ${err.message}`, 'error');
         }
     };
 
-    DWMControl.prototype.systemDfu = async function(key) {
+    // "Enter DFU mode" by hand, from the card's System section or from an update notice
+    // (then the Firmware tab is opened too). The host sends the command and lets go of the
+    // port, so its answer is waited for and a refusal is shown.
+    DWMControl.prototype._enterDfuByHand = async function(key, toFirmwareTab) {
         const record = this.meterRegistry.get(key);
         if (!record) return;
-        if (!window.confirm(`Enter DFU mode on ${record.friendlyName || record.portPath}?\n\nThe device will reboot into firmware update mode. Switch to the Firmware tab to upload.`)) return;
-
-        const sid = this.meterSafeId(key);
-        const statusEl = document.getElementById(`meter-${sid}-sys-status`);
+        const next = toFirmwareTab ? 'You will then be taken to the Firmware Upload tab.' : 'Switch to the Firmware tab to upload.';
+        if (!window.confirm(`Enter DFU mode on ${record.friendlyName || record.portPath}?\n\nThe device will reboot into firmware update mode. ${next}`)) return;
+        const statusEl = document.getElementById(`meter-${this.meterSafeId(key)}-sys-status`);
+        // So the Firmware tab can tell when this meter is back after the upload.
+        this._dfuMeterIdentity = { key, serialNumber: record.serialNumber || null };
         try {
-            // Fire-and-forget: device reboots immediately after response
-            this.sendApiCommand(key, 'sys.dfu', {}, { timeoutMs: 1000 }).catch(() => {});
+            await this.sendApiCommand(key, 'sys.dfu');
             if (statusEl) statusEl.textContent = 'DFU command sent — device is rebooting into update mode.';
-            this.setMeterStatus(key, 'sys.dfu sent. Switch to the Firmware tab.', 'warning');
-            // After a short delay, disconnect cleanly so the app doesn't try to reconnect
-            setTimeout(async () => {
-                this.stopMeterMonitoring(key, true);
-                try { await window.electronAPI.closeSerialPort(record.portPath); } catch (_) {}
-                record.connectionState = 'available';
-                this.updateMeterCardUI(key);
-            }, 1200);
-        } catch (err) {
-            if (statusEl) statusEl.textContent = `DFU failed: ${err.message}`;
-            this.setMeterStatus(key, `sys.dfu failed: ${err.message}`, 'error');
+            this.setMeterStatus(key, toFirmwareTab ? 'sys.dfu sent. Switching to Firmware tab…' : 'sys.dfu sent. Switch to the Firmware tab.', 'warning');
+            if (toFirmwareTab) document.querySelector('[data-tab="firmware"]')?.click();
+        } catch (error) {
+            this._dfuMeterIdentity = null;
+            if (statusEl) statusEl.textContent = `DFU failed: ${error.message}`;
+            this.setMeterStatus(key, `DFU failed: ${error.message}`, 'error');
         }
     };
+
+    DWMControl.prototype.systemDfu = function(key) { return this._enterDfuByHand(key, false); };
+    DWMControl.prototype.enterDfuForUpdate = function(key) { return this._enterDfuByHand(key, true); };
 
     // ─── Firmware version check ───────────────────────────────────────────────
 
@@ -276,8 +198,6 @@
     // While stage is entering-dfu/waiting-dfu/uploading, record.connectionState is 'updating'.
 
     const FW_RUNNING_STAGES = new Set(['downloading', 'entering-dfu', 'waiting-dfu', 'uploading']);
-    // How long a done/error record is kept after its serial port vanished (meter in DFU mode).
-    const FW_HOLD_MS = 10 * 60 * 1000;
     // How long to wait for the meter to restart by itself and re-enumerate after a flash.
     const FW_RESTART_TIMEOUT_MS = 20000;
     const FW_RESTART_POLL_MS = 1000;
@@ -298,20 +218,6 @@
 
     DWMControl.prototype._fwIsRunning = function(record) {
         return FW_RUNNING_STAGES.has(record?.state?.fwUpdate?.stage);
-    };
-
-    // Discovery (renderer.js removeMissingMeterRecords) must keep a record whose serial
-    // port disappeared because the meter is in DFU mode for an in-card update.
-    DWMControl.prototype.isMeterHeldForFirmwareUpdate = function(record) {
-        if (!record) return false;
-        if (record.connectionState === 'updating') return true;
-        const fw = record.state?.fwUpdate;
-        if (!fw) return false;
-        if (FW_RUNNING_STAGES.has(fw.stage)) return true;
-        if ((fw.stage === 'done' || fw.stage === 'error') && fw.doneAt) {
-            return Date.now() - fw.doneAt < FW_HOLD_MS;
-        }
-        return false;
     };
 
     DWMControl.prototype._fwSleep = function(ms) {
@@ -440,7 +346,7 @@
 
         try {
             // Step 1: device firmware version via sys.fw
-            const fwResponse = await this.sendApiCommand(key, 'sys.fw', {}, { timeoutMs: 3000 });
+            const fwResponse = await this.sendApiCommand(key, 'sys.fw');
             const fver = fwResponse.fver || '';
             if (!this._parseSemver(fver)) {
                 this.setMeterStatus(key, `Could not parse device firmware version: "${fver}"`, 'error');
@@ -509,25 +415,19 @@
         return result.filePath;
     };
 
-    // Fire-and-forget sys.dfu, exactly like enterDfuForUpdate, then release the port.
+    // The host holds the port, so it sends the meter into update mode and lets go of it.
+    // A refusal stops the update instead of being waited out.
     DWMControl.prototype._fwEnterDfu = async function(key) {
         const record = this.meterRegistry.get(key);
         if (!record) return;
-        this.stopMeterMonitoring(key, true);
-        this.sendApiCommand(key, 'sys.dfu', {}, { timeoutMs: 1000 }).catch(() => {});
+        const res = await window.electronAPI.meterEnterDfu(key);
+        if (!res || !res.success) throw new Error(res?.error || 'The host could not put the meter into update mode.');
         if (record.state?.fwUpdate) record.state.fwUpdate.dfuSent = true;
-        // From here on discovery must neither auto-connect nor drop this record.
+        this.stopMeterMonitoring(key, true);
+        this._hostCloseRawPort(record);
         record.connectionState = 'updating';
-        if (this.activeMeterKey === key) {
-            this.activeMeterKey = null;
-            for (const [k, r] of this.meterRegistry) {
-                if (r.connectionState === 'connected') { this.activeMeterKey = k; break; }
-            }
-        }
-        this.isConnected = [...this.meterRegistry.values()].some(r => r.connectionState === 'connected');
+        this._hostFixActive();
         this.updateMeterCardUI(key);
-        await this._fwSleep(1200);
-        try { await window.electronAPI.closeSerialPort(record.portPath); } catch (_) { /* port already gone */ }
     };
 
     // Resolves { device, count } for the first DFU device, or null after timeoutMs.
@@ -632,7 +532,7 @@
         fw.doneAt = undefined;
         fw.pct = 0;
 
-        if (record.isDemo || record.isHostedDemo) return this._fwRunDemo(key);
+        if (record.isHostedDemo) return this._fwRunDemo(key);
 
         // Step 1: download
         if (!fw.hexPath) {
@@ -689,7 +589,6 @@
         const fw = record.state.fwUpdate;
         fw.stage = 'uploading';
         this._fwSyncButton(key);
-        this.sendApiCommand(key, 'sys.dfu', {}, { timeoutMs: 1000 }).catch(() => {});
         for (let pct = 0; pct < 100; pct += 10) {
             this._fwProgress(key, pct);
             this._fwStatus(key, `Uploading firmware… ${pct}% (demo)`, 'active');
@@ -703,52 +602,22 @@
         this._fwSyncButton(key);
     };
 
-    // Looks for the meter that was just flashed. Returns its (connected) record, or null.
-    // Identity: the USB serial number it had before the update, then its device key, then,
-    // when neither is known to differ, the only unclaimed DWM port present. Reuses the
-    // normal discovery path (scanAndSyncMeters) to create/refresh the record and connect.
+    // Which card is the meter that was just flashed? The host finds and connects it; this
+    // only watches the cards. Returns its (connected) record, or null.
     DWMControl.prototype._fwFindReturnedMeter = async function(identity = {}) {
-        const sameSerial = (a, b) => Boolean(a && b) && String(a).toLowerCase() === String(b).toLowerCase();
-        const matches = (rec) => Boolean(rec) && !rec.isDemo && (
-            (identity.key && rec.key === identity.key) || sameSerial(identity.serialNumber, rec.serialNumber));
-        const connectedMatch = () => {
-            for (const rec of this.meterRegistry.values()) {
-                if (rec.connectionState === 'connected' && matches(rec)) return rec;
-            }
-            return null;
-        };
-
-        const already = connectedMatch();
-        if (already) return already;
-
-        let ports = [];
-        try {
-            const result = await window.electronAPI.getSerialPorts();
-            if (result && result.success) ports = (result.ports || []).filter((p) => this.isMeterPort(p));
-        } catch (_) { return null; }
-        if (ports.length === 0) return null;
-
-        const claimed = new Set();
-        for (const rec of this.meterRegistry.values()) {
-            if (rec.connectionState === 'connected' && !matches(rec)) claimed.add(rec.portPath);
-        }
-        const candidates = ports.filter((p) => !claimed.has(p.path));
-        let port = candidates.find((p) => sameSerial(identity.serialNumber, p.serialNumber)) || null;
-        if (!port && identity.key) port = candidates.find((p) => this.buildMeterKey(p) === identity.key) || null;
-        if (!port && candidates.length === 1) {
-            const only = candidates[0];
-            const differs = identity.serialNumber && only.serialNumber && !sameSerial(identity.serialNumber, only.serialNumber);
-            if (!differs) port = only;
-        }
-        if (!port) return null;
-
-        await this.scanAndSyncMeters();
-        return connectedMatch()
-            || [...this.meterRegistry.values()].find((rec) => rec.connectionState === 'connected' && rec.portPath === port.path)
-            || null;
+        const same = (a, b) => Boolean(a && b) && String(a).toLowerCase() === String(b).toLowerCase();
+        const live = [...this.meterRegistry.values()].filter(r => r.connectionState === 'connected' && !r.isHostedDemo);
+        const known = live.find(r => (identity.key && r.key === identity.key) || same(identity.serialNumber, r.serialNumber));
+        if (known) return known;
+        // Not recognisable (no identity, or a new key on Linux): the meter that connected
+        // since the wait began, unless it is plainly a different one.
+        const since = this._fwWaitingSince || Infinity;
+        return live.find(r => (r._hostConnectedAt || 0) >= since
+            && !(identity.serialNumber && r.serialNumber && !same(identity.serialNumber, r.serialNumber))) || null;
     };
 
     DWMControl.prototype._fwWaitForMeterReturn = async function(identity, timeoutMs = FW_RESTART_TIMEOUT_MS, intervalMs = FW_RESTART_POLL_MS) {
+        this._fwWaitingSince = Date.now();
         for (let elapsed = 0; ; elapsed += intervalMs) {
             const found = await this._fwFindReturnedMeter(identity);
             if (found) return found;
@@ -758,7 +627,7 @@
     };
 
     // In-card flow: after a successful flash, wait for the meter to restart on its own and
-    // reconnect. connectMeter -> _fwOnReconnected shows "Reconnected"; this method handles
+    // reconnect. _hostConnected -> _fwOnReconnected shows "Reconnected"; this method handles
     // the timeout and a changed device key (Linux paths can change across re-enumeration).
     DWMControl.prototype._fwAwaitRestart = async function(key) {
         const record = this.meterRegistry.get(key);
@@ -803,7 +672,7 @@
         return found;
     };
 
-    // Called by connectMeter once the meter answers again after a successful update.
+    // Called when the host has the meter connected again after a successful update.
     DWMControl.prototype._fwOnReconnected = function(key) {
         const record = this.meterRegistry.get(key);
         const fw = record?.state?.fwUpdate;
@@ -820,33 +689,6 @@
             if (typeof this.announce === 'function') this.announce(`${record.friendlyName || 'DWM V2'} reconnected after the firmware update`);
         }
         this._fwSyncButton(key);
-    };
-
-    DWMControl.prototype.enterDfuForUpdate = async function(key) {
-        const record = this.meterRegistry.get(key);
-        if (!record) return;
-        if (!window.confirm(`Enter DFU mode on ${record.friendlyName || record.portPath} for firmware update?\n\nThe device will reboot into firmware update mode. You will then be taken to the Firmware Upload tab.\n\nThe meter restarts by itself when the update finishes and the app reconnects automatically.`)) return;
-
-        // Remember which meter this was so the Firmware tab can find it again after the flash.
-        this._dfuMeterIdentity = { key, serialNumber: record.serialNumber || null };
-        const sid = this.meterSafeId(key);
-        const statusEl = document.getElementById(`meter-${sid}-sys-status`);
-        try {
-            this.sendApiCommand(key, 'sys.dfu', {}, { timeoutMs: 1000 }).catch(() => {});
-            if (statusEl) statusEl.textContent = 'DFU command sent — device is rebooting into update mode.';
-            this.setMeterStatus(key, 'sys.dfu sent. Switching to Firmware tab…', 'warning');
-            setTimeout(async () => {
-                this.stopMeterMonitoring(key, true);
-                try { await window.electronAPI.closeSerialPort(record.portPath); } catch (_) {}
-                record.connectionState = 'available';
-                this.updateMeterCardUI(key);
-                const fwTab = document.querySelector('[data-tab="firmware"]');
-                if (fwTab) fwTab.click();
-            }, 1200);
-        } catch (err) {
-            if (statusEl) statusEl.textContent = `DFU failed: ${err.message}`;
-            this.setMeterStatus(key, `DFU failed: ${err.message}`, 'error');
-        }
     };
 
     DWMControl.prototype.buildApiFrame = function(command, requestId, fields = {}, protocolVersion) {

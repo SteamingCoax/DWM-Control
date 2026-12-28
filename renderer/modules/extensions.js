@@ -859,9 +859,12 @@
             if (!boardCardOrder.includes(token)) boardCardOrder.push(token);
         });
 
+        // Dropped: up to 1.5 beta each window could be told to poll the meters itself.
+        const { hostPolling: _dropped, ...kept } = cfg;
+
         return {
             ...defaultConfig,
-            ...cfg,
+            ...kept,
             layoutVersion: Math.max(Number.parseInt(cfg.layoutVersion || defaultConfig.layoutVersion, 10) || 1, 1),
             meterCardOrder,
             boardCardOrder,
@@ -870,7 +873,6 @@
             accessibility: this.normalizeAccessibility(cfg.accessibility),
             updateChannel: normalizeUpdateChannel(cfg.updateChannel),
             demoMode: cfg.demoMode === true,
-            hostPolling: cfg.hostPolling !== false, // on unless it was switched off
         };
     };
 
@@ -918,7 +920,6 @@
             accessibility: { ...A11Y_DEFAULTS },
             updateChannel: null,
             demoMode: false,
-            hostPolling: true,
         };
 
         try {

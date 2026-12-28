@@ -12,15 +12,10 @@
     DWMControl.prototype.createMeterState = function() {
         return {
             nextRequestId: 1,
-            pendingRequests: new Map(),
             serialBuffer: '',
             pollIntervalMs: Number.parseInt(this.config.globalSampleIntervalMs || 60, 10),
-            monitorTimer: null,
             monitorActive: false,
-            monitorBusy: false,
             snapshotScaleMax: 1,
-            consecutiveFailures: 0,
-            lastSuccessfulPoll: 0,
             debugLines: [],
             debugMaxLines: 400,
             history: [],
@@ -39,7 +34,6 @@
             identifyInProgress: false,
             elementProfileMenuOpen: false,
             resumePollingAfterElementProfile: false,
-            apiCommandQueue: Promise.resolve(),
             topControlEditingId: null,
             cfgDraftEval: null,
             cfgDraftEtype: null,
@@ -71,18 +65,6 @@
         if (Number.isFinite(prefs.historyWindowMs) && prefs.historyWindowMs > 0) state.historyWindowMs = prefs.historyWindowMs;
         if (Array.isArray(prefs.historyLines) && prefs.historyLines.length > 0) state.historyLines = [...prefs.historyLines];
         return state;
-    };
-
-    DWMControl.prototype._renderPollIntervalOptions = function(selectedValue) {
-        const baseOptions = [50, 60, 100, 125, 200, 250, 333, 500, 750, 1000, 1500, 2000];
-        const selectedMs = Number.parseInt(selectedValue, 10);
-        const options = baseOptions.includes(selectedMs) ? baseOptions : [selectedMs, ...baseOptions].filter(Number.isFinite);
-
-        return options.map(ms => {
-            const label = ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(ms % 1000 === 0 ? 0 : 1)} s`;
-            const selected = ms === selectedMs ? ' selected' : '';
-            return `<option value="${ms}"${selected}>${label}</option>`;
-        }).join('');
     };
 
     DWMControl.prototype._renderElementOptions = function(selectedValue) {
@@ -119,20 +101,6 @@
             const isSel = elemSafe === selected;
             return `<option value="${elemSafe}"${isSel ? ' selected' : ''}>${label}</option>`;
         }).join('');
-    };
-
-    DWMControl.prototype._delayMs = function(ms) {
-        return new Promise(resolve => setTimeout(resolve, ms));
-    };
-
-    DWMControl.prototype._getGlobalTimingMs = function() {
-        const cfg = this.config || {};
-        const candidates = [cfg.globalTimingMs, cfg.globalSampleIntervalMs, cfg.globalApiPacingMs, 60];
-        for (const candidate of candidates) {
-            const ms = Number.parseInt(candidate, 10);
-            if (Number.isFinite(ms) && ms >= 50 && ms <= 2000) return ms;
-        }
-        return 60;
     };
 
     // Returns a palette object that adapts to the current light/dark theme.
@@ -207,25 +175,6 @@
         const raw = Number.parseInt(this.config?.globalGaugeSmoothingPct, 10);
         if (!Number.isFinite(raw)) return 85;
         return Math.max(0, Math.min(95, raw));
-    };
-
-    DWMControl.prototype._applyGlobalTimingMs = function(ms, options = {}) {
-        if (!Number.isFinite(ms) || ms < 10 || ms > 2000) return;
-
-        const persist = options.persist !== false;
-        const restartTimers = options.restartTimers !== false;
-        this.config.globalTimingMs = ms;
-        this.config.globalSampleIntervalMs = ms;
-        this.config.globalApiPacingMs = ms;
-
-        for (const [key, record] of this.meterRegistry) {
-            if (!record?.state) continue;
-            record.state.pollIntervalMs = ms;
-            // pollIntervalMs is read dynamically by scheduleNext() each cycle,
-            // so no timer restart is needed — the change takes effect on the next poll.
-        }
-
-        if (persist) this.saveConfig();
     };
 
     DWMControl.prototype._getBoardLayout = function() {
@@ -310,7 +259,6 @@
     DWMControl.prototype.renderDeviceControlUI = function() {
         const panel = document.getElementById('control-panel');
         if (!panel) return;
-        const timingMs = this._getGlobalTimingMs();
         const boardLayout = this._getBoardLayout();
         // App-wide settings (refresh rate, layout, logging, accessibility) live in the
         // Settings dialog (renderer/modules/settings.js). "Add SWR / Return Loss Card" is in
@@ -329,7 +277,6 @@
             </div>
         `;
 
-        this._applyGlobalTimingMs(timingMs, { persist: false, restartTimers: false });
         this._applyBoardLayout(boardLayout, false);
         this._initDragDrop();
         this._setupCanvasResizeObserver();
@@ -446,7 +393,7 @@
       const lockUntil = Number(this._boardInteractionLockUntil) || 0;
       if (Date.now() < lockUntil) return;
 
-      // Discovery runs every ~2s; avoid reordering/reinserting cards while the
+      // The host's list of meters can change at any time; avoid reordering/reinserting cards while the
       // user is interacting with layout selectors, which can close the dropdown.
       const activeEl = document.activeElement;
       const isEditingBoardControl =
@@ -461,7 +408,7 @@
         return;
       }
 
-      // Keep card DOM stable while a detail dialog is open; discovery refresh
+      // Keep card DOM stable while a detail dialog is open; a redraw
       // can otherwise disturb the modal's internal scroll position.
       const openDetailDialog = board.querySelector('.meter-detail-dialog[open]');
       if (openDetailDialog) {

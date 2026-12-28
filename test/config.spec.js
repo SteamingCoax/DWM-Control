@@ -85,7 +85,6 @@ describe('loadConfig / saveConfig round trip', () => {
       globalDebugLoggingEnabled: true,
       updateChannel: 'beta',
       demoMode: true,
-      hostPolling: true,
       deembedPowerUnit: 'dBm',
       deembedVoltageMode: 'auto',
       deembedPowerRating: 100,
@@ -446,12 +445,13 @@ describe('updateChannel preference', () => {
   });
 });
 
-describe('hostPolling preference', () => {
-  it('is on unless it was switched off', () => {
-    assert.equal(ctl.loadConfig().hostPolling, true, 'nothing stored');
-    for (const [stored, expected] of [[false, false], [true, true], [undefined, true], [null, true], ['no', true]]) {
-      globalThis.localStorage.setItem(MAIN_KEY, JSON.stringify({ layoutVersion: 2, hostPolling: stored }));
-      assert.equal(ctl.loadConfig().hostPolling, expected, String(stored));
+describe('settings that no longer exist', () => {
+  it('a saved hostPolling choice from an earlier version is dropped', () => {
+    for (const stored of [false, true]) {
+      globalThis.localStorage.setItem(MAIN_KEY, JSON.stringify({ layoutVersion: 2, theme: 'light', hostPolling: stored }));
+      const cfg = ctl.loadConfig();
+      assert.equal('hostPolling' in cfg, false);
+      assert.equal(cfg.theme, 'light', 'the rest is kept');
     }
   });
 });

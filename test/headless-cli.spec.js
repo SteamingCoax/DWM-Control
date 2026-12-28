@@ -110,6 +110,8 @@ describe('as a process', () => {
     const help = run(['--help']);
     assert.equal(await help.done, 0);
     assert.match(help.out, /Usage: dwm-control-server/);
+    assert.match(help.out, /DWM_DEMO=1/);
+    assert.doesNotMatch(help.out, /DWM_HOST_POLLING/, 'who polls is not a choice');
   });
 
   it('sets a password, saves settings, serves and stops cleanly', async () => {

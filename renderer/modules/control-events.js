@@ -14,7 +14,7 @@
             this._boardInteractionLockUntil = Date.now() + ms;
         };
 
-        // Discovery refresh runs every ~2s; lock refresh while the user is
+        // A board redraw can come at any time; lock it while the user is
         // interacting with controls so native dropdown popups don't collapse.
         board.addEventListener('pointerdown', (e) => {
             const target = e.target;
@@ -577,7 +577,7 @@
             spanEl.textContent = newName;
 
             if (newName !== originalName) {
-                // Re-fetch the live record — upsertMeterRecordFromPort may have replaced
+                // Re-fetch the live record — upsertMeterRecord may have replaced
                 // the registry entry with a new object while the user was typing.
                 const liveRecord = this.meterRegistry.get(key) || record;
                 liveRecord.friendlyName = newName;
@@ -642,88 +642,17 @@
         if (dialog && typeof dialog.close === 'function') dialog.close();
     };
 
-    DWMControl.prototype._updateMeterPollInterval = function(key, value) {
-        const ms = Number.parseInt(value, 10);
-        if (!Number.isFinite(ms) || ms < 50) return;
-        this._applyGlobalTimingMs(ms, { persist: true, restartTimers: true });
-    };
-
     // ─── Connection lifecycle ─────────────────────────────────────────────────
 
-    DWMControl.prototype.connectMeter = async function(key, options = {}) {
+    // The host owns the connection: both ask it, and the card follows what it does.
+    DWMControl.prototype.connectMeter = async function(key) {
         const record = this.meterRegistry.get(key);
         if (!record) return;
         if (record.connectionState === 'updating') {
-            if (!options.autoConnect) this.setMeterStatus(key, 'Firmware update in progress. The meter reconnects automatically when it finishes.', 'warning');
+            this.setMeterStatus(key, 'Firmware update in progress. The meter reconnects automatically when it finishes.', 'warning');
             return;
         }
-
-        // Don't auto-connect a device that failed the API probe — require manual retry
-        if (options.autoConnect && record.connectionState === 'not-configured') return;
-
-        try {
-            const result = await window.electronAPI.openSerialPort(record.portPath, 115200);
-            if (result.success) {
-                if (!record.state) {
-                    record.state = this._seedMeterStateFromPrefs(key, this.createMeterState());
-                    // The card may have been rendered before this record had state, when
-                    // _setMeterCardLayout could not run; apply the layout now.
-                    const layout = this._resolveMeterCardLayout(record);
-                    record.state.cardLayout = layout;
-                    if (layout !== 'dual') this._setMeterCardLayout(key, layout);
-                }
-                record.connectionState = 'connected';
-                record.lastSeenAt = Date.now();
-
-                // Probe: verify device responds to the API before completing connection.
-                // Try the legacy proto-1 handshake first so older meters can still connect.
-                try {
-                    await this.sendApiCommand(key, 'sys.id', {}, {
-                        timeoutMs: 2500,
-                        protocolVersion: '1',
-                        allowLegacyFallback: false,
-                    });
-                } catch (probeErr) {
-                    try {
-                        await this.sendApiCommand(key, 'sys.id', {}, {
-                            timeoutMs: 2500,
-                            protocolVersion: '2',
-                            allowLegacyFallback: false,
-                        });
-                    } catch (_probeErr2) {
-                        // No valid API response — device is present on USB but not in API mode
-                        record.connectionState = 'not-configured';
-                        record.state = null;
-                        try { await window.electronAPI.closeSerialPort(record.portPath); } catch (_) {}
-                        this.updateMeterCardUI(key);
-                        this.appendOutput(`Device at ${record.portPath} did not respond to API probe — not configured for API.`);
-                        this.announce(`${record.friendlyName || 'DWM V2'} is not configured for the API`, { assertive: true });
-                        return;
-                    }
-                }
-
-                // Probe succeeded — complete the connection
-                this.activeMeterKey = key;
-                this.isConnected = true;
-                this.appendOutput(`Connected to ${record.portPath}`);
-                this.announce(`Connected to ${record.friendlyName || 'DWM V2'}`);
-                this.updateMeterCardUI(key);
-                if (typeof this._fwOnReconnected === 'function') this._fwOnReconnected(key);
-                this._autoQueryMeterOnConnect(key);
-                // Start live polling immediately after connect unless globally disabled.
-                if (this.config.globalAutoStartPolling !== false) {
-                    this.startMeterMonitoring(key);
-                }
-            } else {
-                if (!options.autoConnect) {
-                    this.appendOutput(`Failed to connect to ${record.portPath}: ${result.error}`);
-                }
-            }
-        } catch (error) {
-            if (!options.autoConnect) {
-                this.appendOutput(`Error connecting to ${record.portPath}: ${error.message}`);
-            }
-        }
+        await this._hostAsk(key, () => window.electronAPI.meterConnect(key));
     };
 
     DWMControl.prototype.disconnectMeter = async function(key) {
@@ -733,28 +662,7 @@
             this.setMeterStatus(key, 'Firmware update in progress. Wait for it to finish.', 'warning');
             return;
         }
-
-        this.stopMeterMonitoring(key, true);
-
-        try {
-            await window.electronAPI.closeSerialPort(record.portPath);
-        } catch (error) {
-            this.appendOutput(`Error disconnecting ${record.portPath}: ${error.message}`);
-        }
-
-        record.connectionState = 'disconnected';
-        if (this.activeMeterKey === key) {
-            // Switch activeMeterKey to another connected meter if any
-            this.activeMeterKey = null;
-            for (const [k, r] of this.meterRegistry) {
-                if (r.connectionState === 'connected') { this.activeMeterKey = k; break; }
-            }
-        }
-        this.isConnected = [...this.meterRegistry.values()].some(r => r.connectionState === 'connected');
-        this.resetMeterReadings(key);
-        this.updateMeterCardUI(key);
-        this.appendOutput(`Disconnected from ${record.portPath}`);
-        this.announce(`Disconnected from ${record.friendlyName || 'DWM V2'}`);
+        await this._hostAsk(key, () => window.electronAPI.meterDisconnect(key));
     };
 
     DWMControl.prototype.updateMeterCardUI = function(key) {

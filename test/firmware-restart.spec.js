@@ -3,6 +3,7 @@
 // success) the app waits for the meter to restart by itself and reconnects.
 const { describe, it, before, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
+const { buildMeterKey } = require('../lib/core/meter-service');
 const { loadRenderer, makeControlStub, makeElement } = require('./helpers/renderer-harness');
 
 const KEY = 'usbmodem:fw1';
@@ -11,14 +12,12 @@ const SN = '207733835442';
 const OLD_PORT = { path: '/dev/cu.usbmodemfw1', vendorId: '0483', productId: '5740', serialNumber: SN };
 const NEW_PORT = { path: '/dev/cu.usbmodemfw1', vendorId: '0483', productId: 'A59C', serialNumber: SN };
 
-let els, api, calls, ports;
+let els, api, calls;
 const el = (id) => { if (!els[id]) { els[id] = makeElement('div'); els[id].id = id; } return els[id]; };
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
 async function advance(ms, step = 100) { for (let t = 0; t < ms; t += step) { await flush(); mock.timers.tick(step); } await flush(); }
 const status = () => el(`meter-${SID}-fw-status`).textContent;
 
-// A control stub whose scanAndSyncMeters behaves like discovery: a listed DWM port
-// becomes a connected record.
 function makeCtl(record) {
   const ctl = makeControlStub({
     announce(msg) { calls.announce.push(msg); },
@@ -27,23 +26,21 @@ function makeCtl(record) {
     _a11yOnDfuProgress() {},
     _a11yOnDfuResult() {},
     sendApiCommand: async () => ({}),
-    scanAndSyncMeters: async () => {
-      calls.scan++;
-      for (const port of ports.filter((p) => ctl.isMeterPort(p))) {
-        const key = ctl.buildMeterKey(port);
-        const rec = ctl.meterRegistry.get(key) || { key, friendlyName: 'DWM V2', connectionState: 'available', state: {} };
-        rec.portPath = port.path;
-        rec.serialNumber = port.serialNumber || rec.serialNumber || null;
-        ctl.meterRegistry.set(key, rec);
-        if (rec.connectionState === 'available') {
-          rec.connectionState = 'connected';
-          ctl._fwOnReconnected(key);
-        }
-      }
-    },
   });
   ctl.meterRegistry.set(KEY, record);
   return ctl;
+}
+
+// The host found this meter and connected it, as its events tell the window.
+function hostConnects(ctl, port) {
+  const key = buildMeterKey(port);
+  const rec = ctl.meterRegistry.get(key) || { key, friendlyName: 'DWM V2', state: {} };
+  rec.portPath = port.path;
+  rec.serialNumber = port.serialNumber || rec.serialNumber || null;
+  rec.connectionState = 'connected';
+  rec._hostConnectedAt = Date.now();
+  ctl.meterRegistry.set(key, rec);
+  ctl._fwOnReconnected(key);
 }
 
 const doneRecord = () => ({
@@ -53,9 +50,9 @@ const doneRecord = () => ({
 
 before(() => { loadRenderer(); });
 beforeEach(() => {
-  els = {}; ports = []; calls = { scan: 0, announce: [], output: [] };
+  els = {}; calls = { announce: [], output: [] };
   document.getElementById = (id) => el(id);
-  api = { getSerialPorts: async () => ({ success: true, ports }) };
+  api = {};
   window.electronAPI = api;
   mock.timers.enable({ apis: ['setTimeout'] });
 });
@@ -67,8 +64,7 @@ describe('_fwAwaitRestart (in-card flow)', () => {
     const ctl = makeCtl(record);
     const wait = ctl._fwAwaitRestart(KEY);
     await advance(3000);
-    assert.equal(calls.scan, 0, 'nothing to scan while the meter is absent');
-    ports = [NEW_PORT];
+    hostConnects(ctl, NEW_PORT);
     await advance(1500);
     const found = await wait;
     assert.equal(found, record);
@@ -93,27 +89,32 @@ describe('_fwAwaitRestart (in-card flow)', () => {
   it('matches by USB serial number when the device key changed (Linux path moved)', async () => {
     const record = doneRecord();
     const ctl = makeCtl(record);
-    ports = [{ path: '/dev/ttyACM1', vendorId: '0483', productId: 'a59c', serialNumber: SN }];
-    const found = await ctl._fwAwaitRestart(KEY);
+    const wait = ctl._fwAwaitRestart(KEY);
+    hostConnects(ctl, { path: '/dev/ttyACM1', serialNumber: SN });
+    await advance(1500);
+    const found = await wait;
     assert.equal(found.key, 'port:/dev/ttyACM1');
     assert.equal(found.serialNumber, SN);
     assert.equal(ctl.meterRegistry.has(KEY), false, 'stale card for the old key is dropped');
   });
 
-  it('falls back to the only DWM port when the old serial number is unknown', async () => {
+  it('falls back to the meter that connected since, when the old serial number is unknown', async () => {
     const record = doneRecord();
     record.serialNumber = null;
     const ctl = makeCtl(record);
-    ports = [{ path: '/dev/ttyACM3', vendorId: '0483', productId: 'a59c' }];
-    const found = await ctl._fwAwaitRestart(KEY);
+    ctl.meterRegistry.set('port:/dev/ttyACM0', { key: 'port:/dev/ttyACM0', portPath: '/dev/ttyACM0', connectionState: 'connected', state: {}, _hostConnectedAt: Date.now() - 60000 });
+    const wait = ctl._fwAwaitRestart(KEY);
+    hostConnects(ctl, { path: '/dev/ttyACM3' });
+    await advance(1500);
+    const found = await wait;
     assert.equal(found.portPath, '/dev/ttyACM3');
   });
 
   it('does not adopt a different meter (other serial) as the flashed one', async () => {
     const record = doneRecord();
     const ctl = makeCtl(record);
-    ports = [{ path: '/dev/ttyACM9', vendorId: '0483', productId: 'a59c', serialNumber: 'OTHER00000' }];
     const wait = ctl._fwAwaitRestart(KEY);
+    hostConnects(ctl, { path: '/dev/ttyACM9', serialNumber: 'OTHER00000' });
     await advance(22000, 500);
     assert.equal(await wait, null);
   });
@@ -130,15 +131,11 @@ describe('Firmware tab upload', () => {
     ctl.selectedHexFile = '/Users/x/fw.hex';
     ctl.selectedDevice = { serial: 'ABC' };
     ctl.meterRegistry.set(KEY, { key: KEY, portPath: OLD_PORT.path, serialNumber: SN, connectionState: 'available', state: {} });
-    ctl.scanAndSyncMeters = async () => {
-      const rec = ctl.meterRegistry.get(KEY);
-      rec.connectionState = 'connected';
-    };
     api.uploadFirmware = async () => ({ success: true, output: 'Error during download get_status\n' });
     await ctl.uploadFirmware();
     assert.ok(lines.includes('Firmware upload successful.'));
     assert.ok(lines.some((l) => /waiting for meter to restart/.test(l)));
-    ports = [NEW_PORT];
+    hostConnects(ctl, NEW_PORT);
     await advance(2000);
     const found = await ctl._fwTabRestartWait;
     assert.equal(found.key, KEY);
