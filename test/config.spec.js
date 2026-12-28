@@ -446,6 +446,16 @@ describe('updateChannel preference', () => {
   });
 });
 
+describe('hostPolling preference', () => {
+  it('is on unless it was switched off', () => {
+    assert.equal(ctl.loadConfig().hostPolling, true, 'nothing stored');
+    for (const [stored, expected] of [[false, false], [true, true], [undefined, true], [null, true], ['no', true]]) {
+      globalThis.localStorage.setItem(MAIN_KEY, JSON.stringify({ layoutVersion: 2, hostPolling: stored }));
+      assert.equal(ctl.loadConfig().hostPolling, expected, String(stored));
+    }
+  });
+});
+
 describe('demoMode preference', () => {
   it('defaults to false', () => {
     assert.equal(ctl.loadConfig().demoMode, false);
