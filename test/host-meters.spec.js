@@ -140,6 +140,25 @@ describe('host polling off (the default)', () => {
     await ready;
   });
 
+  it('polls for itself if the host never answers', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let scans = 0;
+    globalThis.window.electronAPI = {
+      metersSubscribe: () => new Promise(() => {}),
+      onMetersEvent() {},
+      getSerialPorts: async () => { scans += 1; return { success: true, ports: [] }; },
+    };
+    const { ctl, seen } = makeWindow();
+    const ready = ctl.setupHostPolling();
+    await Promise.resolve();
+    await Promise.resolve();
+    t.mock.timers.tick(5000);
+    assert.equal(await ready, false);
+    assert.equal(ctl.hostPollingMode, 'local');
+    assert.ok(seen.output.some((line) => /Could not ask the host/.test(line)));
+    assert.equal(scans, 1);
+  });
+
   it('a window without the new bridge methods just polls for itself', async () => {
     globalThis.window.electronAPI = { getSerialPorts: async () => ({ success: true, ports: [] }) };
     const { ctl } = makeWindow();

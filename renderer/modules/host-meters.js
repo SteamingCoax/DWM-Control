@@ -18,6 +18,7 @@
 
     const POWER_METRICS = ['inst', 'avg', 'peak', 'max', 'min', 'dev'];
     const BACKFILL_MS = 5 * 60 * 1000;   // the longest history window a card offers
+    const ANSWER_TIMEOUT_MS = 5000;      // how long start-up waits to hear who polls before polling itself
     const CARD_STATE = {
         connected: 'connected',
         available: 'available',
@@ -483,11 +484,17 @@
         const decide = typeof a.metersSetEnabled === 'function'
             ? Promise.resolve().then(() => a.metersSetEnabled(want)).catch(() => null)
             : Promise.resolve(null);
-        this._hostReady = decide
-            .then(res => {
-                this.hostIsThisComputer = Boolean(res && res.success);
-                return this._hostSubscribe();
-            })
+        // Discovery waits for this answer, so it must not be able to wait for ever.
+        let timer = null;
+        const timeout = new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('no answer')), ANSWER_TIMEOUT_MS);
+        });
+        const answer = decide.then(res => {
+            this.hostIsThisComputer = Boolean(res && res.success);
+            return this._hostSubscribe();
+        });
+        this._hostReady = Promise.race([answer, timeout])
+            .finally(() => clearTimeout(timer))
             .catch(error => {
                 this.appendOutput?.(`Could not ask the host who polls the meters: ${error.message}`);
                 this._hostLeave();
