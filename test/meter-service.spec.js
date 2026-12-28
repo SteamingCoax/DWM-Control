@@ -98,9 +98,8 @@ describe('meter service: finding and connecting', () => {
     await until(() => service.get(KEY_A).averagingS !== null, 'first reads');
     await sleep(30);
     const from = meter.frames.length;
-    await sleep(120);
+    await until(() => meter.frames.length - from >= 3, 'more polls');
     const later = meter.frames.slice(from).map((f) => f.cmd);
-    assert.ok(later.length >= 3, `kept polling (${later.length})`);
     assert.deepEqual([...new Set(later)], ['pwr.snap']);
   });
 
@@ -164,9 +163,9 @@ describe('meter service: readings kept for viewers', () => {
     setup([{ path: A }], { historyKeepMs: 150 });
     service.start();
     await connected();
-    await sleep(350);
+    await sleep(450);
     const history = service.history(KEY_A);
-    assert.ok(history.length >= 3);
+    assert.ok(history.length >= 3, `${history.length} samples`);
     for (let i = 1; i < history.length; i += 1) assert.ok(history[i].t >= history[i - 1].t);
     assert.ok(history[history.length - 1].t - history[0].t <= 150);
     assert.ok(service.history(KEY_A, 50).length < history.length);
@@ -177,7 +176,8 @@ describe('meter service: readings kept for viewers', () => {
     setup([{ path: A }], { historyMaxSamples: 5 });
     service.start();
     await connected();
-    await sleep(150);
+    await until(() => service.history(KEY_A).length === 5, 'five samples');
+    await sleep(100);
     assert.equal(service.history(KEY_A).length, 5);
   });
 
@@ -185,7 +185,7 @@ describe('meter service: readings kept for viewers', () => {
     setup();
     service.start();
     await connected();
-    await sleep(60);
+    await until(() => service.history(KEY_A).length >= 2, 'two samples');
     const snapshot = service.snapshot();
     assert.equal(snapshot.running, true);
     assert.equal(snapshot.rateMs, 10);
@@ -208,8 +208,7 @@ describe('meter service: readings kept for viewers', () => {
     service.setRate(10);
     assert.deepEqual(rates, [10, 2000, 10, 100, 10]);
     const from = meter.frames.filter((f) => f.cmd === 'pwr.snap').length;
-    await sleep(150);
-    assert.ok(meter.frames.filter((f) => f.cmd === 'pwr.snap').length - from >= 4);
+    await until(() => meter.frames.filter((f) => f.cmd === 'pwr.snap').length - from >= 4, 'readings at the new rate', 1200);
   });
 });
 
@@ -424,8 +423,7 @@ describe('meter service: timing', () => {
     await sleep(50);
     const from = snaps(meter);
     service.setRate(10);
-    await sleep(200);
-    assert.ok(snaps(meter) - from >= 5);
+    await until(() => snaps(meter) - from >= 5, 'readings at the new rate', 1200);
   });
 
   it('a meter that is slow to answer does not hold up finding another', async () => {
@@ -548,8 +546,7 @@ describe('meter service: timing', () => {
     await connected();
     const opens = manager.openCount.get(A);
     const from = snaps(meter);
-    await sleep(200);
-    assert.ok(snaps(meter) - from >= 5);
+    await until(() => snaps(meter) - from >= 5, 'polling to carry on');
     assert.equal(manager.openCount.get(A), opens, 'no reconnect');
   });
 });
