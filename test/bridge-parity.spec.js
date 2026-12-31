@@ -59,8 +59,9 @@ describe('browser bridge', () => {
   it('offers every method the desktop bridge offers', () => {
     assert.ok(preloadMethods.length > 40, `found ${preloadMethods.length} desktop methods`);
     for (const name of preloadMethods) {
-      // Changing network settings is deliberately host-only.
-      if (['networkUpdate', 'networkSetPassword', 'networkSignOutAll'].includes(name)) {
+      // Changing network settings is deliberately host-only, and so is everything about
+      // the Meter Hosts this computer is paired with: a browser must not reach them.
+      if (['networkUpdate', 'networkSetPassword', 'networkSignOutAll'].includes(name) || /^pairedHosts?[A-Z]/.test(name)) {
         assert.equal(name in api, false, `${name} must not exist in a browser`);
         continue;
       }
