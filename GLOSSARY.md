@@ -20,6 +20,10 @@ _Avoid_: Remote client, viewer, remote browser (when phones are included)
 The one-time step in which a phone learns where a Meter Host is and how to recognise it, by scanning a code the Meter Host displays.
 _Avoid_: Linking, registering, adding a device
 
+**Site**:
+A place as a phone shows it: the Meter Hosts that belong together there, and what compares their Meters. The Meter Hosts it names keep it, so every phone paired with one of them shows the same Site.
+_Avoid_: Group, station, workspace; Site View (the desktop's schematic editor, a different thing)
+
 **Remote-control switch**:
 A setting on a Meter Host that decides whether devices other than the Meter Host itself may perform one kind of action on its Meters.
 _Avoid_: Permission, role, access level

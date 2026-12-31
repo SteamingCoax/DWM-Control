@@ -38,8 +38,8 @@ describe('arguments', () => {
   });
   it('--allow takes all, none or a list', () => {
     assert.equal(parseAllow('all').allowAll, true);
-    assert.deepEqual(parseAllow('none'), { allowAll: false, meterSettings: false, meterRestart: false, firmware: false, files: false, rawCommands: false });
-    assert.deepEqual(parseAllow('meterSettings, firmware'), { allowAll: false, meterSettings: true, meterRestart: false, firmware: true, files: false, rawCommands: false });
+    assert.deepEqual(parseAllow('none'), { allowAll: false, meterSettings: false, meterRestart: false, firmware: false, files: false, sites: false, rawCommands: false });
+    assert.deepEqual(parseAllow('meterSettings, firmware'), { allowAll: false, meterSettings: true, meterRestart: false, firmware: true, files: false, sites: false, rawCommands: false });
     assert.match(parseAllow('everything'), /--allow takes/);
     assert.match(parseAllow(''), /--allow takes/);
   });
@@ -137,7 +137,7 @@ describe('as a process', () => {
     assert.equal((await request(`http://127.0.0.1:${port}`, '/')).status, 308, 'plain http is sent to https');
     const browser = await TestBrowser.signIn(origin, 'headless-pass-1');
     const session = (await browser.get('/api/session')).json;
-    assert.deepEqual(session.permissions, { meterSettings: true, meterRestart: false, firmware: true, files: false, rawCommands: false });
+    assert.deepEqual(session.permissions, { meterSettings: true, meterRestart: false, firmware: true, files: false, sites: false, rawCommands: false });
     assert.equal(session.version, require('../package.json').version);
     // Only meters are listed: none in CI, the real ones on a bench that has some plugged in.
     // (On a machine without udev the scan itself fails, as it does in the desktop app.)

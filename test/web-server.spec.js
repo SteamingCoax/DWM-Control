@@ -624,8 +624,8 @@ describe('remote control permissions', () => {
   it('is view only until the owner allows more', async () => {
     await s.core.setHostPolling(false); // so anything that reaches a meter came from the browser
     s.meters[0].frames.length = 0;
-    assert.deepEqual((await browser.get('/api/session')).json.permissions, { meterSettings: false, meterRestart: false, firmware: false, files: false, rawCommands: false });
-    assert.deepEqual(browser.named('remote-ready')[0].data.permissions, { meterSettings: false, meterRestart: false, firmware: false, files: false, rawCommands: false });
+    assert.deepEqual((await browser.get('/api/session')).json.permissions, { meterSettings: false, meterRestart: false, firmware: false, files: false, sites: false, rawCommands: false });
+    assert.deepEqual(browser.named('remote-ready')[0].data.permissions, { meterSettings: false, meterRestart: false, firmware: false, files: false, sites: false, rawCommands: false });
 
     assert.deepEqual(await browser.rpc('write-serial', { portPath: PORT_A, data: frame('pwr.snap', 1) }), { success: true });
     await waitFor(() => browser.serialLines().length === 1);

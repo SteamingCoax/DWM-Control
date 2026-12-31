@@ -44,7 +44,7 @@ POST /api/login        {"password":"..."}        Content-Type: application/json
 | `401 {"ok":false,"error":"Incorrect password."}` | Wrong password. |
 | `429 {"ok":false,"error":"...","retryAfter":N}` | Too many attempts; wait N seconds. |
 
-`GET /api/session` answers `{"ok":true,"api":1,"app":"DWM Control","version":"1.5.0","hostName":"...","secure":true,"permissions":{...}}`. `permissions` holds the Remote-control switches: `meterSettings`, `meterRestart`, `firmware`, `files`, `rawCommands`.
+`GET /api/session` answers `{"ok":true,"api":1,"app":"DWM Control","version":"1.5.0","hostName":"...","secure":true,"permissions":{...}}`. `permissions` holds the Remote-control switches: `meterSettings`, `meterRestart`, `firmware`, `files`, `sites`, `rawCommands`. A Meter Host older than 1.5.0-beta.10 has no `sites` and keeps no Sites.
 
 `POST /api/logout` ends the session.
 
@@ -61,6 +61,7 @@ GET /api/events?client=<id>          text/event-stream
 | `remote-ready` | `{"epoch":"...","permissions":{...}}`. Sent when the stream opens. A new `epoch` means the Meter Host has forgotten this client: subscribe again. |
 | `remote-permissions` | The switches, when the owner changes them. |
 | `meters-event` | See below. |
+| `sites-event` | `{"type":"sites","sites":[...]}`: every Site kept, when one changes. See Sites. Sent to clients that called `meters-subscribe`. |
 
 A comment line arrives every 15 seconds. On reconnecting, `Last-Event-ID` replays what was missed, up to 256 events. Open the stream, wait for `remote-ready`, then subscribe.
 
@@ -84,6 +85,9 @@ The answer is `{"ok":true,"result":...}`, or `{"ok":false,"error":"..."}` for a 
 | `meter-connect`, `meter-disconnect` | `{key}` | meterSettings | `{success,meter}` |
 | `meters-set-rate` | `{rateMs}`, 10 to 2000, for every viewer | meterSettings | `{success,rateMs}` |
 | `meter-restart` | `{key}` | meterRestart | `{success}` |
+| `sites-list` | | none | `{success,sites}` |
+| `site-put` | `{site}` | sites | `{success,site}` |
+| `site-remove` | `{id,rev,at}` | sites | `{success,site}` |
 
 A request the Meter Host could not carry out answers `result.success:false` with `error` and often `code` (`NO_METER`, `NOT_CONNECTED`, `BAD_SETTING`, `BAD_REQUEST`, `NOT_RUNNING`, or the meter's own `ERR_*`). Firmware update, files and raw commands are not part of the phone app's version 1.
 
@@ -130,3 +134,27 @@ A reading, with power in watts and `t` in milliseconds since 1970 on the Meter H
 ```json
 {"t":1798400000000,"inst":12.3,"avg":11.9,"peak":15.0,"max":20.1,"min":0.0,"dev":0.4}
 ```
+
+## Sites
+
+A Site is a phone's grouping of Meter Hosts and of what compares their Meters (`docs/adr/0005`). A Meter Host keeps the Sites it is handed and gives them to every phone. It keeps no password, and it does not connect to the other Meter Hosts a Site names.
+
+```json
+{"id":"6F1E2B7A-1111-4222-8333-444455556666","name":"Home station","rev":3,"at":1798400000000,
+ "hosts":[{"k":"<key fingerprint>","p":8380,"a":["10.0.0.5","shack.local"],"n":"Shack-Mac"}],
+ "others":[{"k":"<key fingerprint>","p":8380,"a":["10.0.0.9"],"n":"Tower-Pi"}],
+ "items":[{"id":"<UUID>","kind":"swr","first":{"k":"<key fingerprint>","m":"usbmodem:ABC123"},
+           "second":{"k":"<key fingerprint>","m":"usbmodem:DEF456"},"name":"Antenna"}]}
+```
+
+- `id` and each item's `id` are UUIDs, kept in upper case.
+- `hosts` are the Meter Hosts that belong to the Site, in order. `others` are Meter Hosts of other Sites whose Meters an item compares. Each is what a pairing code says: `k`, `p`, `a`, `n`.
+- An item's `kind` is `swr` (`first` forward, `second` reflected) or `gain` (`first` in, `second` out); a client leaves out a kind it does not know. `k` names one of the Site's `hosts` or `others`, `m` a Meter's `key` there.
+- `rev` counts the changes and `at` is the time of the last one, in milliseconds since 1970 on the clock of the phone that made it. Of two versions the higher `rev` wins, then the later `at`. A phone that changes a Site sends `rev` one higher than the one it had.
+- Limits: 32 Sites, 8 Meter Hosts and 16 items in a Site, 8 addresses for a Meter Host, 48 characters in a name.
+
+`sites-list` answers every Site kept, and `{"id","rev","at","removed":true}` for each one that was removed. `site-put` keeps a Site unless what is kept is later. `site-remove` removes one for every phone. Both answer `result.success:false` with `code` `BAD_REQUEST`, `STALE` (with the later `site`, which the phone takes), `FULL` or `NOT_SAVED`.
+
+A Meter Host belongs to one Site: keeping a Site removes its `hosts` from every other Site kept there, raising that Site's `rev`; a Site left with no Meter Host at all is marked removed.
+
+What a phone does with them: it takes each Site that is later than its own and adds the Meter Hosts it does not know, without a password. It sends each of its own Sites that is later to the Meter Hosts the Site names, where the `sites` switch allows. It never sends a Meter Host's password anywhere but to that Meter Host.
