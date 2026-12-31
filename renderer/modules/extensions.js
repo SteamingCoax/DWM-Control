@@ -695,10 +695,10 @@
             <div class="update-notification-content">
                 <div class="update-notification-header">
                     <span class="update-notification-icon">${type === 'success' ? '' : type === 'error' ? '' : 'i'}</span>
-                    <span class="update-notification-title">${title}</span>
+                    <span class="update-notification-title">${this.escapeHtml(title)}</span>
                     <button class="update-notification-close">x</button>
                 </div>
-                <div class="update-notification-message">${message}</div>
+                <div class="update-notification-message">${this.escapeHtml(message)}</div>
             </div>
         `;
 
