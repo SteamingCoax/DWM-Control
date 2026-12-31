@@ -17,11 +17,11 @@ A browser or phone that shows and operates a Meter Host's Meters from somewhere 
 _Avoid_: Remote client, viewer, remote browser (when phones are included)
 
 **Pairing**:
-The one-time step in which a phone learns where a Meter Host is and how to recognise it, by scanning a code the Meter Host displays.
+The one-time step in which a phone or another computer learns where a Meter Host is and how to recognise it, from a code the Meter Host displays: scanned by a phone, pasted into the desktop app.
 _Avoid_: Linking, registering, adding a device
 
 **Site**:
-A place as a phone shows it: the Meter Hosts that belong together there, and what compares their Meters. The Meter Hosts it names keep it, so every phone paired with one of them shows the same Site.
+A place as a phone or the desktop app shows it: the Meter Hosts that belong together there, and what compares their Meters. The Meter Hosts it names keep it, so every phone paired with one of them shows the same Site.
 _Avoid_: Group, station, workspace; Site View (the desktop's schematic editor, a different thing)
 
 **Remote-control switch**:
