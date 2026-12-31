@@ -17,8 +17,12 @@ A browser or phone that shows and operates a Meter Host's Meters from somewhere 
 _Avoid_: Remote client, viewer, remote browser (when phones are included)
 
 **Pairing**:
-The one-time step in which a phone learns where a Meter Host is and how to recognise it, by scanning a code the Meter Host displays.
+The one-time step in which a phone or another computer learns where a Meter Host is and how to recognise it, from a code the Meter Host displays: scanned by a phone, pasted into the desktop app.
 _Avoid_: Linking, registering, adding a device
+
+**Site**:
+A place with its Meter Hosts: their Meters, and what compares them (an SWR pair, a gain stage). It is kept on the device that shows it.
+_Avoid_: Station, location, group, Site View (the old name of the Schematic tab)
 
 **Remote-control switch**:
 A setting on a Meter Host that decides whether devices other than the Meter Host itself may perform one kind of action on its Meters.
