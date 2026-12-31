@@ -13,7 +13,7 @@ The phone app groups Meter Hosts into Sites and compares Meters across them. The
 - **This computer is one of the Meter Hosts in a Site when it is set to be a Meter Host,** whether or not a Meter is plugged in. Otherwise it only shows other Meter Hosts.
 - **A Remote device of this computer sees only this computer's own Meters.** What this computer has paired with is never passed on.
 - **The first version views Meters, changes their settings and compares them.** Firmware update and raw commands on another Meter Host follow, until another Site can be controlled in full, on the phone as well.
-- **Sites are kept in a file on this computer,** in the shape the phone uses, so that keeping Sites on a Meter Host can adopt it later.
+- **Sites are kept in a file on this computer,** in the shape the phone uses. A Meter Host also keeps Sites for whoever is paired with it (0005); the desktop app is one more reader of that record, and takes it up in a later step.
 
 ## How another Meter Host is trusted
 

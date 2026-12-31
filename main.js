@@ -326,6 +326,7 @@ const SHARED_CHANNELS = [
   'get-app-version',
   'meters-subscribe', 'meters-unsubscribe', 'meters-set-rate', 'meter-refresh', 'meter-set-config',
   'meter-rename', 'meter-save', 'meter-identify', 'meter-restart', 'meter-enter-dfu', 'meter-connect', 'meter-disconnect',
+  'sites-list', 'site-put', 'site-remove',
 ];
 for (const channel of SHARED_CHANNELS) {
   ipcMain.handle(channel, (_event, ...args) => getCore().invoke(channel, localContext, ...args));
