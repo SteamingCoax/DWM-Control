@@ -294,10 +294,10 @@
 <div class="meter-fw-update-available">
   <div class="meter-fw-update-info">
     <span class="meter-fw-update-icon" aria-hidden="true">&#x2B06;</span>
-    <span class="meter-fw-update-text">Firmware update available &mdash; <strong>Latest: v${fw.version}</strong> &nbsp;(installed: v${fw.deviceVersion || '?'})</span>
+    <span class="meter-fw-update-text">Firmware update available &mdash; <strong>Latest: v${this.escapeHtml(fw.version)}</strong> &nbsp;(installed: v${this.escapeHtml(fw.deviceVersion || '?')})</span>
     <button class="btn btn-icon meter-fw-dismiss-btn" data-meter-action="dismiss-fw-notice" title="Dismiss" aria-label="Dismiss firmware update notice">&times;</button>
   </div>
-  <p class="meter-fw-update-note">Click <strong>Update to v${fw.version}</strong> above to start. The meter restarts by itself when the update finishes and reconnects automatically.</p>
+  <p class="meter-fw-update-note">Click <strong>Update to v${this.escapeHtml(fw.version)}</strong> above to start. The meter restarts by itself when the update finishes and reconnects automatically.</p>
   <div class="meter-fw-update-actions">
     <button class="btn btn-link btn-small meter-fw-manual-link" data-meter-action="enter-dfu-from-update">Use the Firmware tab instead</button>
   </div>
@@ -387,7 +387,7 @@
                 setStage('uptodate', { version: cmp.latestVerStr, deviceVersion: cmp.deviceVerStr });
                 if (noticeEl) {
                     noticeEl.classList.remove('meter-fw-done');
-                    noticeEl.innerHTML = `<div class="meter-fw-up-to-date"><span>&#x2713; Firmware is up to date (v${cmp.deviceVerStr})</span></div>`;
+                    noticeEl.innerHTML = `<div class="meter-fw-up-to-date"><span>&#x2713; Firmware is up to date (v${this.escapeHtml(cmp.deviceVerStr)})</span></div>`;
                     noticeEl.style.display = '';
                 }
                 this._fwStatus(key, '');
@@ -873,7 +873,7 @@
                 const commands = (response.cmds || '').split(',').filter(Boolean);
                 listEl.innerHTML = commands.length === 0
                     ? '<span class="control-chip muted">No commands returned</span>'
-                    : commands.map(cmd => `<span class="control-chip">${cmd}</span>`).join('');
+                    : commands.map(cmd => `<span class="control-chip">${this.escapeHtml(cmd)}</span>`).join('');
             }
             if (!options.quiet) this.setMeterStatus(key, 'Firmware command list updated.', 'ready');
             return response;
@@ -1063,7 +1063,7 @@
         if (gaugesView) gaugesView.dataset.layout = layout;
 
         // Sync layout dropdown value
-        const cardEl = document.querySelector(`[data-meter-key="${key}"]`);
+        const cardEl = document.querySelector(`[data-meter-key="${CSS.escape(key)}"]`);
         if (cardEl) {
             const sel = cardEl.querySelector('.meter-layout-select');
             if (sel && document.activeElement !== sel) sel.value = layout;
