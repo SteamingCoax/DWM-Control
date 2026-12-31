@@ -84,7 +84,7 @@ describe('classifyWrite', () => {
 describe('permissions', () => {
   it('normalizes to booleans, everything off by default', () => {
     const p = normalizePermissions({ meterSettings: 1, firmware: 'yes', files: true, extra: true });
-    assert.deepEqual(p, { allowAll: false, meterSettings: false, meterRestart: false, firmware: false, files: true, rawCommands: false });
+    assert.deepEqual(p, { allowAll: false, meterSettings: false, meterRestart: false, firmware: false, files: true, sites: false, rawCommands: false });
     assert.deepEqual(normalizePermissions(null), normalizePermissions({}));
   });
   it('always allows reading', () => {
@@ -101,8 +101,8 @@ describe('permissions', () => {
     assert.equal(isAllowed({ meterSettings: true }, 'made-up'), false);
   });
   it('effectivePermissions folds allowAll into each category', () => {
-    assert.deepEqual(effectivePermissions({ allowAll: true }), { meterSettings: true, meterRestart: true, firmware: true, files: true, rawCommands: true });
-    assert.deepEqual(effectivePermissions({ firmware: true }), { meterSettings: false, meterRestart: false, firmware: true, files: false, rawCommands: false });
+    assert.deepEqual(effectivePermissions({ allowAll: true }), { meterSettings: true, meterRestart: true, firmware: true, files: true, sites: true, rawCommands: true });
+    assert.deepEqual(effectivePermissions({ firmware: true }), { meterSettings: false, meterRestart: false, firmware: true, files: false, sites: false, rawCommands: false });
   });
   it('firstRefused names the first category that is off', () => {
     assert.equal(firstRefused({ meterSettings: true }, new Set(['read', 'meterSettings'])), null);

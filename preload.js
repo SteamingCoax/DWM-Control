@@ -45,6 +45,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('meters-event', listener);
   },
 
+  // The Sites this Meter Host keeps for phones
+  sitesList: () => ipcRenderer.invoke('sites-list'),
+  sitePut: (site) => ipcRenderer.invoke('site-put', { site }),
+  siteRemove: (removal) => ipcRenderer.invoke('site-remove', removal),
+  onSitesEvent: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('sites-event', listener);
+    return () => ipcRenderer.removeListener('sites-event', listener);
+  },
+
   // De-Embed functionality
   polynomialRegression: (data) => ipcRenderer.invoke('polynomial-regression', data),
   
@@ -128,7 +138,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Remove listeners — restricted to known safe channels
   removeAllListeners: (channel) => {
     const ALLOWED_CHANNELS = [
-      'serial-data', 'meters-event', 'upload-progress', 'update-available', 'update-not-available',
+      'serial-data', 'meters-event', 'sites-event', 'upload-progress', 'update-available', 'update-not-available',
       'update-error', 'update-download-progress', 'update-downloaded',
       'menu-sv-save', 'menu-sv-new-ws', 'menu-sv-workspaces',
       'menu-sv-import-ws', 'menu-sv-export-ws',

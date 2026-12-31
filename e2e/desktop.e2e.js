@@ -51,7 +51,7 @@ describe('desktop app', { skip: enabled ? false : 'set DWM_E2E_DESKTOP=1 (needs 
     assert.equal(state.config.hasPassword, false);
     assert.equal(state.config.encrypt, true);
     assert.equal(state.status.running, false);
-    assert.deepEqual(state.config.permissions, { allowAll: false, meterSettings: false, meterRestart: false, firmware: false, files: false, rawCommands: false });
+    assert.deepEqual(state.config.permissions, { allowAll: false, meterSettings: false, meterRestart: false, firmware: false, files: false, sites: false, rawCommands: false });
     await assert.rejects(request(`https://127.0.0.1:${state.config.port}`, '/login'), /ECONNREFUSED/);
     assert.equal(fs.existsSync(path.join(tmp, 'user-data', 'network-tls-key.pem')), false, 'no key is made until it is needed');
   });

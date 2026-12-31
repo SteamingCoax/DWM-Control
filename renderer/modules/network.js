@@ -17,6 +17,8 @@
     ['firmware', 'Update firmware', 'Put a meter into update mode and flash firmware.'],
     ['files', 'Save workspaces and logs',
       'Save, rename or delete Site View workspaces and write data logs on this computer.'],
+    ['sites', 'Change sites',
+      'Add, change or remove the sites the iPhone and iPad app keeps on this computer for everyone paired with it.'],
     ['rawCommands', 'Send raw commands',
       'Type any command to a meter from the debug console. A raw command can do anything the other switches cover.'],
   ];
