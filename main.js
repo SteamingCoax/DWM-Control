@@ -326,6 +326,7 @@ const SHARED_CHANNELS = [
   'get-app-version',
   'meters-subscribe', 'meters-unsubscribe', 'meters-set-rate', 'meter-refresh', 'meter-set-config',
   'meter-rename', 'meter-save', 'meter-identify', 'meter-restart', 'meter-enter-dfu', 'meter-connect', 'meter-disconnect',
+  'sites-list', 'site-put', 'site-remove',
 ];
 for (const channel of SHARED_CHANNELS) {
   ipcMain.handle(channel, (_event, ...args) => getCore().invoke(channel, localContext, ...args));
@@ -832,7 +833,7 @@ ipcMain.handle('network-update', async (_event, patch) => (network ? network.upd
 ipcMain.handle('network-set-password', async (_event, password) => (network ? network.setPassword(password) : null));
 ipcMain.handle('network-sign-out-all', async () => (network ? network.signOutAll() : null));
 
-// ─── Paired Meter Hosts (docs/adr/0005) ───────────────────────────────────
+// ─── Paired Meter Hosts (docs/adr/0006) ───────────────────────────────────
 // The other Meter Hosts this computer has been paired with. Only this window can pair,
 // rename or forget one: none of these channels is in the core, so no browser or phone
 // reaches them, and none of them answers with a password.

@@ -382,7 +382,7 @@ describe(`[${BROWSER}] remote control`, () => {
     const summary = p.locator('#network-remote-summary');
     await summary.waitFor({ state: 'visible' });
     assert.equal(await summary.innerText(),
-      'You are connected to sim-host over the network. Allowed: change meter settings, update firmware. Turned off on the host: restart meters, save workspaces and logs, send raw commands.');
+      'You are connected to sim-host over the network. Allowed: change meter settings, update firmware. Turned off on the host: restart meters, save workspaces and logs, change sites, send raw commands.');
     assert.equal(await p.locator('#network-host').isVisible(), false);
     assert.equal(await p.locator('#network-password').isVisible(), false);
     assert.equal(await p.locator('#update-panel').isVisible(), false, 'app updates belong to the host');

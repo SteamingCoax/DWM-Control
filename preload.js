@@ -45,6 +45,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('meters-event', listener);
   },
 
+  // The Sites this Meter Host keeps for phones
+  sitesList: () => ipcRenderer.invoke('sites-list'),
+  sitePut: (site) => ipcRenderer.invoke('site-put', { site }),
+  siteRemove: (removal) => ipcRenderer.invoke('site-remove', removal),
+  onSitesEvent: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('sites-event', listener);
+    return () => ipcRenderer.removeListener('sites-event', listener);
+  },
+
   // De-Embed functionality
   polynomialRegression: (data) => ipcRenderer.invoke('polynomial-regression', data),
   
@@ -106,7 +116,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   networkSetPassword: (password) => ipcRenderer.invoke('network-set-password', password),
   networkSignOutAll: () => ipcRenderer.invoke('network-sign-out-all'),
 
-  // Other Meter Hosts this computer is paired with (docs/adr/0005). This window only:
+  // Other Meter Hosts this computer is paired with (docs/adr/0006). This window only:
   // the browser bridge has none of these.
   pairedHostsList: () => ipcRenderer.invoke('paired-hosts-list'),
   pairedHostAdd: (code, password) => ipcRenderer.invoke('paired-host-add', { code, password }),
@@ -136,7 +146,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Remove listeners — restricted to known safe channels
   removeAllListeners: (channel) => {
     const ALLOWED_CHANNELS = [
-      'serial-data', 'meters-event', 'upload-progress', 'update-available', 'update-not-available',
+      'serial-data', 'meters-event', 'sites-event', 'upload-progress', 'update-available', 'update-not-available',
       'update-error', 'update-download-progress', 'update-downloaded',
       'menu-sv-save', 'menu-sv-new-ws', 'menu-sv-workspaces',
       'menu-sv-import-ws', 'menu-sv-export-ws',

@@ -41,7 +41,7 @@ const hostState = (over = {}) => ({
   remote: false,
   config: {
     enabled: true, port: 8380, hasPassword: true, encrypt: true, ownCertificate: false,
-    permissions: { allowAll: false, meterSettings: true, meterRestart: false, firmware: false, files: false, rawCommands: false },
+    permissions: { allowAll: false, meterSettings: true, meterRestart: false, firmware: false, files: false, sites: false, rawCommands: false },
     ...(over.config || {}),
   },
   status: {
@@ -217,7 +217,7 @@ describe('in a remote browser', () => {
     assert.equal(els['network-host'].hidden, true);
     assert.equal(els['network-remote'].hidden, false);
     assert.equal(els['network-remote-summary'].textContent,
-      'You are connected to shack-pi over the network. Allowed: change meter settings. Turned off on the host: restart meters, update firmware, save workspaces and logs, send raw commands.');
+      'You are connected to shack-pi over the network. Allowed: change meter settings. Turned off on the host: restart meters, update firmware, save workspaces and logs, change sites, send raw commands.');
   });
 
   it('words view-only and full control plainly', () => {
@@ -330,7 +330,7 @@ describe('_bindSettingsNetwork', () => {
     });
     await ready;
     assert.match(els['network-remote-summary'].textContent, /viewing only/);
-    onChange({ meterSettings: true, meterRestart: true, firmware: true, files: true, rawCommands: true });
+    onChange({ meterSettings: true, meterRestart: true, firmware: true, files: true, sites: true, rawCommands: true });
     assert.match(els['network-remote-summary'].textContent, /full control/);
     els['network-remote-signout'].handlers.click();
     assert.equal(signedOut, 1);

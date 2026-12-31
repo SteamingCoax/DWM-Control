@@ -47,7 +47,7 @@ describe('config', () => {
   it('defaults to off, view only, private addresses only', () => {
     assert.deepEqual(normalizeConfig(null), {
       enabled: false, port: DEFAULT_PORT, bindAddress: '', password: null,
-      permissions: { allowAll: false, meterSettings: false, meterRestart: false, firmware: false, files: false, rawCommands: false },
+      permissions: { allowAll: false, meterSettings: false, meterRestart: false, firmware: false, files: false, sites: false, rawCommands: false },
       allowPublicAddresses: false, allowedHosts: [], encrypt: true, tlsCertPath: null, tlsKeyPath: null,
     });
     assert.equal(DEFAULT_PORT, 8380);
@@ -241,10 +241,10 @@ describe('RemoteAccessService', () => {
   it('merges permission changes one switch at a time', async () => {
     await service.update({ permissions: { meterSettings: true } });
     await service.update({ permissions: { firmware: true } });
-    assert.deepEqual(service.getState().config.permissions, { allowAll: false, meterSettings: true, meterRestart: false, firmware: true, files: false, rawCommands: false });
+    assert.deepEqual(service.getState().config.permissions, { allowAll: false, meterSettings: true, meterRestart: false, firmware: true, files: false, sites: false, rawCommands: false });
     await service.update({ permissions: { allowAll: true } });
     await service.update({ permissions: { allowAll: false, meterSettings: false } });
-    assert.deepEqual(service.getState().config.permissions, { allowAll: false, meterSettings: false, meterRestart: false, firmware: true, files: false, rawCommands: false });
+    assert.deepEqual(service.getState().config.permissions, { allowAll: false, meterSettings: false, meterRestart: false, firmware: true, files: false, sites: false, rawCommands: false });
     assert.equal(loadConfig(path.join(tmp, 'data')).permissions.firmware, true);
   });
 
