@@ -99,7 +99,7 @@
             const ratingStr = Number.isFinite(rating) ? `${scaled.toFixed(digits)} ${unit}` : '--';
             const label = `Element ${elemSafe} - ${ratingStr} - ${type}`;
             const isSel = elemSafe === selected;
-            return `<option value="${elemSafe}"${isSel ? ' selected' : ''}>${label}</option>`;
+            return `<option value="${elemSafe}"${isSel ? ' selected' : ''}>${this.escapeHtml(label)}</option>`;
         }).join('');
     };
 
@@ -245,6 +245,14 @@
     };
 
     // Convert a meter key to a safe DOM ID segment (e.g. "usbmodem:1234" → "usbmodem-1234")
+    // Text from a meter or from another computer (a name, a key, a firmware string) is data,
+    // never markup: everything that goes into an HTML string passes through here.
+    DWMControl.prototype.escapeHtml = function(text) {
+        return String(text == null ? '' : text).replace(/[&<>"'`]/g, (c) => (
+            { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c]
+        ));
+    };
+
     DWMControl.prototype.meterSafeId = function(key) {
         return key.replace(/[^a-zA-Z0-9]/g, '-');
     };
@@ -567,7 +575,8 @@
         const badgeClass = connState === 'connected' ? 'connected' : (connState === 'disconnected' ? 'disconnected' : (connState === 'not-configured' ? 'not-configured' : 'available'));
         const badgeText  = connState === 'connected' ? 'Connected' : (connState === 'disconnected' ? 'Disconnected' : (connState === 'not-configured' ? 'Not Configured' : (connState === 'updating' ? 'Updating…' : 'Available')));
         const portLabel = record.portPath || '-';
-        const nameLabel = record.friendlyName || 'DWM V2';
+        const nameLabel = this.escapeHtml(record.friendlyName || 'DWM V2');
+        const keyAttr = this.escapeHtml(record.key);
         const uidLabel = record.apiUid || record.fallbackUid || '-';
         const gaugeMetricL = record.gaugeMetricL || 'avg';
         const gaugeMetricR = record.gaugeMetricR || 'peak';
@@ -601,7 +610,7 @@
         ];
 
         return `
-<div class="meter-card" data-meter-key="${record.key}" id="meter-card-${sid}" draggable="true" role="region" aria-label="Meter ${nameLabel}">
+<div class="meter-card" data-meter-key="${keyAttr}" id="meter-card-${sid}" draggable="true" role="region" aria-label="Meter ${nameLabel}">
   <div class="meter-card-header">
     <span class="meter-drag-handle" title="Drag to reorder" aria-hidden="true">&#8942;</span>
     <div class="meter-card-identity" role="heading" aria-level="3">
@@ -764,7 +773,7 @@
       <h4 class="meter-detail-heading">Device Name</h4>
       <div class="form-group">
         <div class="input-group">
-          <input id="meter-${sid}-name-input" class="form-input" type="text" placeholder="bench_meter_a" maxlength="20" data-meter-name-key="${record.key}" style="width:180px;flex:none;" aria-label="Device name">
+          <input id="meter-${sid}-name-input" class="form-input" type="text" placeholder="bench_meter_a" maxlength="20" data-meter-name-key="${keyAttr}" style="width:180px;flex:none;" aria-label="Device name">
           <button class="btn btn-secondary btn-small" data-meter-action="load-name" ${!isConnected ? 'disabled' : ''}>Load</button>
           <button class="btn btn-primary btn-small" data-meter-action="save-name" ${!isConnected ? 'disabled' : ''}>Save</button>
         </div>
@@ -897,7 +906,7 @@
             const label = (portShort ? `${name}  ·  ${portShort}` : name) + (inUse ? '  (in use)' : '');
             const sel  = key === selectedKey ? ' selected' : '';
             const dis  = inUse ? ' disabled style="color:var(--text-muted,#888)"' : '';
-            html += `<option value="${key}"${sel}${dis}>${label}</option>`;
+            html += `<option value="${this.escapeHtml(key)}"${sel}${dis}>${this.escapeHtml(label)}</option>`;
         }
         return html;
     };
