@@ -529,8 +529,9 @@ describe('comparisons kept in a Site', () => {
   it('draws a card for each comparison a Site keeps, in that Site, and leaves other kinds alone', () => {
     emit({ type: 'sites', success: true, self: main.self, sites: [site([
       item(ITEM, { k: HOST, m: 'port:a' }, { k: HOST, m: 'port:b' }),
-      item('BBBBBBBB-1111-4111-8111-111111111111', { k: HOST, m: 'port:a' }, { k: HOST, m: 'port:b' }, 'gain'),
+      item('BBBBBBBB-1111-4111-8111-111111111111', { k: HOST, m: 'port:a' }, { k: HOST, m: 'port:b' }, 'later'),
     ])] });
+    assert.deepEqual(ctl.config.gainCards, []);
     assert.deepEqual(ctl.config.swrCards, [{ id: `swr-site-${ITEM}`, fwdKey: remoteKey('port:a'), refKey: remoteKey('port:b'), fwdMetric: 'avg', refMetric: 'avg', item: { site: SITE, id: ITEM } }]);
     ctl.config.swrCards.push({ id: 'swr-mine', fwdKey: null, refKey: null });
     ctl.config.boardCardOrder.push('swr:swr-mine');
@@ -602,6 +603,72 @@ describe('comparisons kept in a Site', () => {
     main.calls.length = 0;
     await ctl._siteItemSave({ id: 'swr-2', fwdKey: remoteKey('port:a'), refKey: LOCAL });
     assert.deepEqual(main.calls, []);
+  });
+
+  const GAIN = 'CCCCCCCC-1111-4111-8111-111111111111';
+  const gain = (first, second, id = GAIN) => item(id, first, second, 'gain');
+  const sitesSay = (...sites) => emit({ type: 'sites', success: true, self: main.self, sites });
+
+  it('draws a Gain card for a gain item beside the SWR cards, follows it, and removes it', () => {
+    sitesSay(site([gain({ k: HOST, m: 'port:a' }, { k: HOST, m: 'port:b' }), item(ITEM, { k: HOST, m: 'port:a' }, { k: HOST, m: 'port:b' })]));
+    assert.deepEqual(ctl.config.gainCards, [{ id: `gain-site-${GAIN}`, inKey: remoteKey('port:a'), outKey: remoteKey('port:b'), metric: 'avg', item: { site: SITE, id: GAIN } }]);
+    ctl.config.gainCards.push({ id: 'gain-mine', inKey: null, outKey: null });
+    ctl.config.boardCardOrder.push('gain:gain-mine');
+    assert.deepEqual(shape(), ['# Hilltop', '- Tower', 'meter:remote|port:a', 'meter:remote|port:b', `swr:swr-site-${ITEM}`, `gain:gain-site-${GAIN}`,
+      '# Not in a site', '- This computer', `meter:${LOCAL}`, '# Comparisons', 'gain:gain-mine']);
+
+    ctl.config.gainCards[0].metric = 'peak';
+    sitesSay(site([gain({ k: SELF, m: LOCAL }, { k: HOST, m: 'port:b' })], [HOST, SELF]));
+    const [followed] = ctl.config.gainCards;
+    assert.deepEqual([followed.inKey, followed.outKey, followed.metric], [LOCAL, remoteKey('port:b'), 'peak']);
+    assert.deepEqual(ctl.config.swrCards, [], 'the SWR item left the Site');
+
+    main.calls.length = 0;
+    sitesSay(site([], [HOST, SELF]));
+    assert.deepEqual(ctl.config.gainCards.map((c) => c.id), ['gain-mine']);
+    assert.ok(!ctl.config.boardCardOrder.includes(`gain:gain-site-${GAIN}`));
+    assert.deepEqual(main.calls, [], 'the Site is not told what it already said');
+  });
+
+  it('keeps a Gain card as this window\'s own when its Site is gone', () => {
+    sitesSay(site([gain({ k: HOST, m: 'port:a' }, { k: HOST, m: 'port:b' })]));
+    sitesSay();
+    assert.deepEqual(ctl.config.gainCards.map((c) => [c.id, c.item]), [[`gain-site-${GAIN}`, undefined]]);
+  });
+
+  it('an item that changes kind under the same id changes card', () => {
+    sitesSay(site([item(ITEM, { k: HOST, m: 'port:a' }, { k: HOST, m: 'port:b' })]));
+    sitesSay(site([gain({ k: HOST, m: 'port:a' }, { k: HOST, m: 'port:b' }, ITEM)]));
+    assert.deepEqual([ctl.config.swrCards.length, ctl.config.gainCards.length], [0, 1]);
+  });
+
+  it('counts both kinds against one limit', () => {
+    const items = Array.from({ length: 40 }, (_, i) => item(`${String(i).padStart(8, '0')}-1111-4111-8111-111111111111`, { k: HOST, m: 'port:a' }, { k: HOST, m: 'port:b' }, i % 2 ? 'gain' : 'swr'));
+    sitesSay(site(items));
+    assert.deepEqual([ctl.config.swrCards.length, ctl.config.gainCards.length], [16, 16]);
+    sitesSay(site(items));
+    assert.equal(ctl.config.swrCards.length + ctl.config.gainCards.length, 32);
+  });
+
+  it('keeps a Gain card in the Site of its input Meter, input first, and takes it out with the card', async () => {
+    const cfg = { id: 'gain-1', inKey: null, outKey: null, metric: 'avg' };
+    ctl.config.gainCards = [cfg];
+    ctl._handleGainCardChange('gain-1', 'inKey', remoteKey('port:a'));
+    await sleep(5);
+    assert.deepEqual(main.calls, [], 'one Meter is not a comparison yet');
+    main.sites = [site([gain({ k: HOST, m: 'port:a' }, { k: SELF, m: LOCAL }, ITEM)])];
+    ctl._handleGainCardChange('gain-1', 'outKey', LOCAL);
+    await sleep(5);
+    assert.deepEqual(main.calls, [['set-item', SITE, { id: undefined, kind: 'gain', first: { k: HOST, m: 'port:a' }, second: { k: SELF, m: LOCAL } }]]);
+    assert.deepEqual(ctl.config.gainCards, [{ id: 'gain-1', inKey: remoteKey('port:a'), outKey: LOCAL, metric: 'avg', item: { site: SITE, id: ITEM } }], 'one card, not two');
+    assert.deepEqual(ctl.config.swrCards, []);
+
+    main.calls.length = 0;
+    main.sites = [site([])];
+    ctl.removeGainCard('gain-1');
+    await sleep(5);
+    assert.deepEqual(main.calls, [['remove-item', SITE, ITEM]]);
+    assert.deepEqual(ctl.config.gainCards, []);
   });
 
   it('a saved card keeps its place in a Site across a restart only when both ids are ids', () => {

@@ -198,6 +198,7 @@
                         <div class="sv-props-title">Cards</div>
                         <div class="sv-props-field sv-props-field--action">
                             <button type="button" class="btn btn-secondary btn-small" id="add-swr-card-btn">Add SWR / Return Loss Card</button>
+                            <button type="button" class="btn btn-secondary btn-small" id="add-gain-card-btn">Add Gain Card</button>
                         </div>
                     </div>`;
   };
@@ -293,6 +294,11 @@
     document.getElementById('add-swr-card-btn')?.addEventListener('click', () => {
       this.activateTab?.('control');
       this.addSwrCard();
+      this.closeSettings();
+    });
+    document.getElementById('add-gain-card-btn')?.addEventListener('click', () => {
+      this.activateTab?.('control');
+      this.addGainCard();
       this.closeSettings();
     });
   };

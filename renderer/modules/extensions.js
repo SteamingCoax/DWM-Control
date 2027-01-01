@@ -823,21 +823,39 @@
             });
         }
 
+        // Kept in a Site (renderer/modules/paired-hosts.js): which Site, and which of its items.
+        const siteItem = (c) => (c.item && typeof c.item === 'object' && typeof c.item.site === 'string' && typeof c.item.id === 'string'
+            && /^[0-9A-F-]{36}$/.test(c.item.site) && /^[0-9A-F-]{36}$/.test(c.item.id)
+            ? { item: { site: c.item.site, id: c.item.id } } : {});
+
         const swrCards = Array.isArray(cfg.swrCards)
             ? cfg.swrCards
                 .filter(c => c && typeof c === 'object' && typeof c.id === 'string' && c.id.length > 0)
                 .map(c => ({
                     id: c.id,
-                    // Kept in a Site (renderer/modules/paired-hosts.js): which Site, and which of its items.
-                    ...(c.item && typeof c.item === 'object' && typeof c.item.site === 'string' && typeof c.item.id === 'string'
-                        && /^[0-9A-F-]{36}$/.test(c.item.site) && /^[0-9A-F-]{36}$/.test(c.item.id)
-                        ? { item: { site: c.item.site, id: c.item.id } } : {}),
+                    ...siteItem(c),
                     fwdKey: typeof c.fwdKey === 'string' ? c.fwdKey : null,
                     refKey: typeof c.refKey === 'string' ? c.refKey : null,
                     fwdMetric: typeof c.fwdMetric === 'string' ? c.fwdMetric : 'avg',
                     refMetric: typeof c.refMetric === 'string' ? c.refMetric : 'avg',
                     viewMode: c.viewMode === 'history' ? 'history' : 'gauges',
                     cardLayout: (typeof c.cardLayout === 'string' && c.cardLayout) ? c.cardLayout : 'both',
+                    historyWindowMs: (Number.isFinite(c.historyWindowMs) && c.historyWindowMs > 0)
+                        ? Number.parseInt(c.historyWindowMs, 10)
+                        : 30000,
+                }))
+            : [];
+
+        const gainCards = Array.isArray(cfg.gainCards)
+            ? cfg.gainCards
+                .filter(c => c && typeof c === 'object' && typeof c.id === 'string' && c.id.length > 0)
+                .map(c => ({
+                    id: c.id,
+                    ...siteItem(c),
+                    inKey: typeof c.inKey === 'string' ? c.inKey : null,
+                    outKey: typeof c.outKey === 'string' ? c.outKey : null,
+                    metric: ['avg', 'inst', 'peak'].includes(c.metric) ? c.metric : 'avg',
+                    viewMode: c.viewMode === 'history' ? 'history' : 'readout',
                     historyWindowMs: (Number.isFinite(c.historyWindowMs) && c.historyWindowMs > 0)
                         ? Number.parseInt(c.historyWindowMs, 10)
                         : 30000,
@@ -852,6 +870,7 @@
             boardCardOrder = [
                 ...meterCardOrder.map(key => `meter:${key}`),
                 ...swrCards.map(c => `swr:${c.id}`),
+                ...gainCards.map(c => `gain:${c.id}`),
             ];
         }
 
@@ -862,6 +881,10 @@
         });
         swrCards.forEach(c => {
             const token = `swr:${c.id}`;
+            if (!boardCardOrder.includes(token)) boardCardOrder.push(token);
+        });
+        gainCards.forEach(c => {
+            const token = `gain:${c.id}`;
             if (!boardCardOrder.includes(token)) boardCardOrder.push(token);
         });
 
@@ -876,6 +899,7 @@
             boardCardOrder,
             meterCards,
             swrCards,
+            gainCards,
             accessibility: this.normalizeAccessibility(cfg.accessibility),
             updateChannel: normalizeUpdateChannel(cfg.updateChannel),
             demoMode: cfg.demoMode === true,
@@ -919,6 +943,7 @@
             meterCardOrder: [],
             boardCardOrder: [],
             swrCards: [],
+            gainCards: [],
             meterCards: {},
             deembedPowerUnit: 'W',
             deembedVoltageMode: 'manual',
