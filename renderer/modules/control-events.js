@@ -197,6 +197,7 @@
                         this.saveConfig();
                         if (field === 'fwdKey' || field === 'refKey') {
                             this._refreshSwrMeterSelects();
+                            this._siteItemSave?.(cfg); // kept in the Site its forward Meter's Meter Host is in
                         }
                     }
                 }

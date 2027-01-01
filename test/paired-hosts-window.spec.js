@@ -50,6 +50,8 @@ beforeEach(() => {
     pairedHostForget: heard('forget', () => ({ success: true })),
     pairedHostsSites: async () => ({ success: true, sites: main.sites || [], self: main.self || null }),
     pairedHostSetSite: heard('set-site', () => ({ success: true, sites: main.sites || [], self: main.self || null })),
+    pairedHostsSetSiteItem: heard('set-item', () => ({ success: true, item: 'AAAAAAAA-1111-4111-8111-111111111111', sites: main.sites || [], self: main.self || null })),
+    pairedHostsRemoveSiteItem: heard('remove-item', () => ({ success: true, sites: main.sites || [], self: main.self || null })),
     pairedHostsRemoveSite: heard('remove-site', () => ({ success: true, sites: [], self: main.self || null })),
     pairedHostsRenameSite: heard('rename-site', () => ({ success: true, sites: main.sites || [], self: main.self || null })),
     meterRename: heard('rename', () => ({ success: true, name: 'new_name' })),
@@ -490,5 +492,120 @@ describe('Settings › Network: placing a Meter Host in a Site', () => {
     await ctl._pairedListClick({ target: { closest: () => button } });
     assert.deepEqual(main.calls, [['set-site', HOST, { id: 'SITE-1' }], ['set-site', HOST, null], ['set-site', HOST, { name: 'Barn site' }]]);
     assert.equal(ctl._pairedNamingSiteFor, null);
+  });
+});
+
+describe('comparisons kept in a Site', () => {
+  const SELF = 'S'.repeat(43);
+  const SITE = '99999999-1111-4111-8111-111111111111';
+  const ITEM = 'AAAAAAAA-1111-4111-8111-111111111111';
+  const entry = (k) => ({ k, p: 1, a: ['x'], n: 'n' });
+  const item = (id, first, second, kind = 'swr') => ({ id, kind, first, second });
+  const site = (items = [], hosts = [HOST]) => ({ id: SITE, name: 'Hilltop', rev: 1, at: 1, hosts: hosts.map(entry), others: [], items });
+  const shape = () => ctl._boardSequence(ctl._boardSections(), ctl.config.boardCardOrder)
+    .map((e) => (e.section ? `${e.section.kind === 'site' ? '#' : '-'} ${e.section.title}` : e.token.replace(/host:[^|]*\|/, 'remote|')));
+
+  beforeEach(async () => {
+    main.hosts = [{ ...link(HOST), meters: [view(HOST, 'port:a'), view(HOST, 'port:b')], history: {} }];
+    main.self = { id: SELF, name: 'Shack-Mac' };
+    main.sites = [site()];
+    ctl.removeSwrCard = P.removeSwrCard;
+    ctl._getSwrRegistry = () => new Map();
+    ctl.swrSafeId = P.swrSafeId;
+    ctl.saveConfig = () => { seen.saved = (seen.saved || 0) + 1; };
+    await ctl.setupPairedHosts();
+  });
+
+  it('names a Meter the way a Site does, and finds it again', () => {
+    assert.deepEqual(ctl._siteRefFor(remoteKey('port:a')), { k: HOST, m: 'port:a' });
+    assert.deepEqual(ctl._siteRefFor(LOCAL), { k: SELF, m: LOCAL });
+    assert.equal(ctl._siteRefFor('nothing'), null);
+    assert.equal(ctl._siteKeyFor({ k: HOST, m: 'port:a' }), remoteKey('port:a'));
+    assert.equal(ctl._siteKeyFor({ k: SELF, m: LOCAL }), LOCAL);
+    ctl._selfHost = null; // not a Meter Host: no Site can name this computer's Meters
+    assert.equal(ctl._siteRefFor(LOCAL), null);
+  });
+
+  it('draws a card for each comparison a Site keeps, in that Site, and leaves other kinds alone', () => {
+    emit({ type: 'sites', success: true, self: main.self, sites: [site([
+      item(ITEM, { k: HOST, m: 'port:a' }, { k: HOST, m: 'port:b' }),
+      item('BBBBBBBB-1111-4111-8111-111111111111', { k: HOST, m: 'port:a' }, { k: HOST, m: 'port:b' }, 'gain'),
+    ])] });
+    assert.deepEqual(ctl.config.swrCards, [{ id: `swr-site-${ITEM}`, fwdKey: remoteKey('port:a'), refKey: remoteKey('port:b'), fwdMetric: 'avg', refMetric: 'avg', item: { site: SITE, id: ITEM } }]);
+    ctl.config.swrCards.push({ id: 'swr-mine', fwdKey: null, refKey: null });
+    ctl.config.boardCardOrder.push('swr:swr-mine');
+    assert.deepEqual(shape(), ['# Hilltop', '- Tower', 'meter:remote|port:a', 'meter:remote|port:b', `swr:swr-site-${ITEM}`,
+      '# Not in a site', '- This computer', `meter:${LOCAL}`, '# Comparisons', 'swr:swr-mine']);
+    // The Site changes which Meters it compares: the card follows, and keeps its own choices.
+    ctl.config.swrCards[0].fwdMetric = 'peak';
+    emit({ type: 'sites', success: true, self: main.self, sites: [site([item(ITEM, { k: HOST, m: 'port:b' }, { k: SELF, m: LOCAL })])] });
+    assert.deepEqual([ctl.config.swrCards[0].fwdKey, ctl.config.swrCards[0].refKey, ctl.config.swrCards[0].fwdMetric], [remoteKey('port:b'), LOCAL, 'peak']);
+  });
+
+  it('removes the card when the comparison was removed elsewhere, and keeps it when the Site itself is gone', () => {
+    const one = [item(ITEM, { k: HOST, m: 'port:a' }, { k: HOST, m: 'port:b' })];
+    emit({ type: 'sites', success: true, self: main.self, sites: [site(one)] });
+    main.calls.length = 0;
+    emit({ type: 'sites', success: true, self: main.self, sites: [site([])] });
+    assert.deepEqual(ctl.config.swrCards, []);
+    assert.deepEqual(main.calls, [], 'the Site is not told what it already said');
+
+    emit({ type: 'sites', success: true, self: main.self, sites: [site(one)] });
+    emit({ type: 'sites', success: true, self: main.self, sites: [] });
+    assert.deepEqual(ctl.config.swrCards.map((c) => [c.id, c.item]), [[`swr-site-${ITEM}`, undefined]], 'it stays, as this window\'s own');
+  });
+
+  it('draws only so many, however many a Site lists, and draws what a Site says as text', () => {
+    const many = Array.from({ length: 16 }, (_, i) => item(`${String(i).padStart(8, '0')}-1111-4111-8111-111111111111`, { k: HOST, m: '"><img src=x>' }, { k: HOST, m: 'port:b' }));
+    const sites = Array.from({ length: 4 }, (_, n) => ({ ...site(many.map((it) => ({ ...it, id: it.id.replace(/^0/, String(n)) })), [String(n).repeat(43)]), id: `${n}9999999-1111-4111-8111-111111111111` }));
+    emit({ type: 'sites', success: true, self: main.self, sites });
+    assert.equal(ctl.config.swrCards.length, 32);
+    assert.doesNotMatch(P._swrMeterOptions.call(ctl, ctl.config.swrCards[0].fwdKey, null), /<img/);
+    assert.match(P.renderSwrCard.call({ ...ctl, swrSafeId: P.swrSafeId, _swrMeterOptions: P._swrMeterOptions, _swrMetricOptions: P._swrMetricOptions, escapeHtml: ctl.escapeHtml, meterRegistry: ctl.meterRegistry },
+      { id: ctl.config.swrCards[0].id, fwdKey: ctl.config.swrCards[0].fwdKey, refKey: null, state: {} }), /swr-card/);
+  });
+
+  it('keeps a card in the Site its forward Meter\'s Meter Host is in, once both Meters are chosen', async () => {
+    const cfg = { id: 'swr-1', fwdKey: remoteKey('port:a'), refKey: null };
+    ctl.config.swrCards = [cfg];
+    await ctl._siteItemSave(cfg);
+    assert.deepEqual(main.calls, [], 'one Meter is not a comparison yet');
+    cfg.refKey = LOCAL;
+    main.sites = [site([item(ITEM, { k: HOST, m: 'port:a' }, { k: SELF, m: LOCAL })])]; // what the main process then keeps
+    await ctl._siteItemSave(cfg);
+    assert.deepEqual(main.calls, [['set-item', SITE, { id: undefined, kind: 'swr', first: { k: HOST, m: 'port:a' }, second: { k: SELF, m: LOCAL } }]]);
+    assert.deepEqual(cfg.item, { site: SITE, id: ITEM });
+
+    // Changed again: the same item. Its forward Meter now in no Site: it leaves the Site.
+    main.calls.length = 0;
+    main.sites = [site([item(ITEM, { k: HOST, m: 'port:a' }, { k: SELF, m: LOCAL })])];
+    cfg.refKey = remoteKey('port:b');
+    await ctl._siteItemSave(cfg);
+    assert.equal(main.calls[0][2].id, ITEM);
+    main.calls.length = 0;
+    main.sites = [site([])];
+    cfg.fwdKey = LOCAL;
+    await ctl._siteItemSave(cfg);
+    assert.deepEqual(main.calls, [['remove-item', SITE, ITEM]]);
+    assert.equal(cfg.item, undefined);
+    assert.deepEqual(ctl.config.swrCards.map((c) => c.id), ['swr-1'], 'the card stays');
+  });
+
+  it('takes a comparison out of its Site when the card is removed, and never asks in a browser', async () => {
+    ctl.config.swrCards = [{ id: 'swr-1', fwdKey: remoteKey('port:a'), refKey: LOCAL, item: { site: SITE, id: ITEM } }];
+    ctl.removeSwrCard('swr-1');
+    await sleep(5);
+    assert.deepEqual(main.calls, [['remove-item', SITE, ITEM]]);
+    assert.deepEqual(ctl.config.swrCards, []);
+
+    delete globalThis.window.electronAPI.pairedHostsSetSiteItem;
+    main.calls.length = 0;
+    await ctl._siteItemSave({ id: 'swr-2', fwdKey: remoteKey('port:a'), refKey: LOCAL });
+    assert.deepEqual(main.calls, []);
+  });
+
+  it('a saved card keeps its place in a Site across a restart only when both ids are ids', () => {
+    const source = fs.readFileSync(path.join(root, 'renderer/modules/extensions.js'), 'utf8');
+    assert.match(source, /\/\^\[0-9A-F-\]\{36\}\$\/\.test\(c\.item\.site\) && \/\^\[0-9A-F-\]\{36\}\$\/\.test\(c\.item\.id\)/);
   });
 });
