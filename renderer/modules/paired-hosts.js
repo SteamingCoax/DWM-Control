@@ -18,6 +18,7 @@
     const P = DWMControl.prototype;
     const BACKFILL_MS = 5 * 60 * 1000;
     const NEW_SITE = '+new';
+    const MAX_SITE_CARDS = 32;  // comparisons drawn from Sites, however many the Sites list
     const REMEMBERED_GONE = 32; // places kept for a paired Meter Host's Meters that are away
     const api = () => window.electronAPI || {};
 
@@ -308,6 +309,7 @@
         const before = JSON.stringify([this._sites, this._selfHost]);
         this._sites = res.sites;
         this._selfHost = res.self && typeof res.self.id === 'string' ? res.self : null;
+        this._siteItemsApply();
         if (before !== JSON.stringify([this._sites, this._selfHost])) this._hostDrawBoard();
         this._pairedRenderList();
     };
@@ -376,13 +378,134 @@
         return out.concat(rest);
     };
 
+    // ─── Comparisons kept in a Site ─────────────────────────────────────────────
+    //
+    // An SWR card whose forward Meter belongs to a Meter Host that is in a Site is kept
+    // in that Site as an item (docs/phone-api.md "Sites"), so it is there on every
+    // device the Site is shared with. What a person chose for their own eyes (metric,
+    // view, history range) stays in this window's settings. A card of Meters that no
+    // Site can name (this computer's, while it is not a Meter Host) stays a local card.
+
+    // A Meter as a Site names it: its Meter Host's key and its key there.
+    P._siteRefFor = function(key) {
+        const record = typeof key === 'string' ? this.meterRegistry.get(key) : null;
+        if (!record) return null;
+        if (record.remoteHost) {
+            const prefix = `host:${record.remoteHost}|`;
+            return key.startsWith(prefix) ? { k: record.remoteHost, m: key.slice(prefix.length) } : null;
+        }
+        return this._selfHost ? { k: this._selfHost.id, m: key } : null;
+    };
+
+    // And back: the key this window knows that Meter by.
+    P._siteKeyFor = function(ref) {
+        return this._selfHost && ref.k === this._selfHost.id ? ref.m : `host:${ref.k}|${ref.m}`;
+    };
+
+    // After the user chose a card's Meters: keep it in the Site, move it, or take it out.
+    P._siteItemSave = async function(cfg) {
+        if (!cfg || typeof api().pairedHostsSetSiteItem !== 'function' || !Array.isArray(this._sites)) return;
+        const first = this._siteRefFor(cfg.fwdKey);
+        const second = this._siteRefFor(cfg.refKey);
+        const site = first && second ? this._sites.find(entry => entry.hosts.some(host => host.k === first.k)) : null;
+        const before = cfg.item || null;
+        let res = null;
+        try {
+            if (before && (!site || site.id !== before.site)) {
+                delete cfg.item;
+                res = await api().pairedHostsRemoveSiteItem(before.site, before.id);
+            }
+            if (site) {
+                const keep = before && before.site === site.id ? before.id : undefined;
+                res = await api().pairedHostsSetSiteItem(site.id, { id: keep, kind: 'swr', first, second });
+                if (res && res.success && typeof res.item === 'string') cfg.item = { site: site.id, id: res.item };
+                else if (res && !res.success) this.appendOutput?.(`This comparison is not kept in the site ${site.name}: ${res.error || 'it could not be saved'}`);
+            }
+        } catch (_) { res = null; }
+        this.saveConfig?.();
+        if (res) this._pairedTakeSites(res);
+        this._hostDrawBoard?.(); // it is drawn in its Site now, or no longer
+    };
+
+    // The user removed a card that a Site keeps: it leaves the Site, for everyone.
+    P._siteItemForget = async function(cfg) {
+        if (!cfg || !cfg.item || typeof api().pairedHostsRemoveSiteItem !== 'function') return;
+        let res = null;
+        try { res = await api().pairedHostsRemoveSiteItem(cfg.item.site, cfg.item.id); } catch (_) { res = null; }
+        if (res) this._pairedTakeSites(res);
+    };
+
+    // Brings the cards in step with what the Sites keep: a card for each comparison a
+    // Site has, its Meters as the Site says, and none for one that was removed elsewhere.
+    P._siteItemsApply = function() {
+        if (!Array.isArray(this._sites) || !this.config) return;
+        if (!Array.isArray(this.config.swrCards)) this.config.swrCards = [];
+        const cards = this.config.swrCards;
+        const seen = new Set();
+        let changed = false;
+        let fromSites = cards.filter(cfg => cfg.item).length;
+        for (const site of this._sites) {
+            for (const item of site.items || []) {
+                if (item.kind !== 'swr' || !item.second) continue; // a kind this window does not draw is left alone
+                seen.add(item.id);
+                const fwdKey = this._siteKeyFor(item.first);
+                const refKey = this._siteKeyFor(item.second);
+                let cfg = cards.find(entry => entry.item && entry.item.id === item.id);
+                if (!cfg) {
+                    if (fromSites >= MAX_SITE_CARDS) continue;
+                    fromSites += 1;
+                    cfg = { id: `swr-site-${item.id}`, fwdKey, refKey, fwdMetric: 'avg', refMetric: 'avg', item: { site: site.id, id: item.id } };
+                    cards.push(cfg);
+                    if (!Array.isArray(this.config.boardCardOrder)) this.config.boardCardOrder = [];
+                    if (!this.config.boardCardOrder.includes(`swr:${cfg.id}`)) this.config.boardCardOrder.push(`swr:${cfg.id}`);
+                    changed = true;
+                } else if (cfg.fwdKey !== fwdKey || cfg.refKey !== refKey || cfg.item.site !== site.id) {
+                    cfg.fwdKey = fwdKey;
+                    cfg.refKey = refKey;
+                    cfg.item.site = site.id;
+                    const rec = this._getSwrRegistry?.().get(cfg.id);
+                    if (rec) { rec.fwdKey = fwdKey; rec.refKey = refKey; }
+                    changed = true;
+                }
+            }
+        }
+        for (const cfg of [...cards]) {
+            if (!cfg.item || seen.has(cfg.item.id)) continue;
+            // Its Site still has the forward Meter's Meter Host: the comparison was removed
+            // there, so the card goes too. Otherwise the Site or the Meter Host's place in
+            // it is gone, and the card stays as this window's own.
+            const ref = this._siteRefFor(cfg.fwdKey);
+            const site = this._sites.find(entry => entry.id === cfg.item.site);
+            if (site && ref && site.hosts.some(host => host.k === ref.k)) this.removeSwrCard(cfg.id, { fromSite: true });
+            else delete cfg.item;
+            changed = true;
+        }
+        if (!changed) return;
+        this.saveConfig?.();
+        this._hostDrawBoard?.();
+        this._refreshSwrMeterSelects?.();
+    };
+
     // The board's cards under those headings: each Meter under its Meter Host, in the
     // user's own order, then whatever compares Meters.
     P._boardSequence = function(sections, boardOrder) {
         const meterOf = (token) => (token.startsWith('meter:') ? this.meterRegistry.get(token.slice(6)) : null);
         const used = new Set();
         const sequence = [];
+        // A comparison a Site keeps is drawn in that Site, after its Meter Hosts.
+        const inSite = new Map();
+        for (const cfg of this.config.swrCards || []) {
+            if (!cfg.item || !boardOrder.includes(`swr:${cfg.id}`)) continue;
+            if (!inSite.has(cfg.item.site)) inSite.set(cfg.item.site, []);
+            inSite.get(cfg.item.site).push(`swr:${cfg.id}`);
+        }
+        let current = null;
+        const closeSite = () => {
+            for (const token of (current && inSite.get(current)) || []) { used.add(token); sequence.push({ token }); }
+            current = null;
+        };
         for (const section of sections) {
+            if (section.kind === 'site') { closeSite(); current = section.id.startsWith('site:') ? section.id.slice(5) : null; }
             sequence.push({ section });
             if (section.kind !== 'host') continue;
             for (const token of boardOrder) {
@@ -392,6 +515,7 @@
                 sequence.push({ token });
             }
         }
+        closeSite();
         const rest = boardOrder.filter(token => !used.has(token) && (token.startsWith('swr:') || meterOf(token)));
         if (rest.length) {
             sequence.push({ section: { id: 'site:comparisons', kind: 'site', title: 'Comparisons' } });

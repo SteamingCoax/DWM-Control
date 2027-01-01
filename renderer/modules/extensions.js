@@ -828,6 +828,10 @@
                 .filter(c => c && typeof c === 'object' && typeof c.id === 'string' && c.id.length > 0)
                 .map(c => ({
                     id: c.id,
+                    // Kept in a Site (renderer/modules/paired-hosts.js): which Site, and which of its items.
+                    ...(c.item && typeof c.item === 'object' && typeof c.item.site === 'string' && typeof c.item.id === 'string'
+                        && /^[0-9A-F-]{36}$/.test(c.item.site) && /^[0-9A-F-]{36}$/.test(c.item.id)
+                        ? { item: { site: c.item.site, id: c.item.id } } : {}),
                     fwdKey: typeof c.fwdKey === 'string' ? c.fwdKey : null,
                     refKey: typeof c.refKey === 'string' ? c.refKey : null,
                     fwdMetric: typeof c.fwdMetric === 'string' ? c.fwdMetric : 'avg',

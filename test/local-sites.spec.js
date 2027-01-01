@@ -1,6 +1,6 @@
 'use strict';
 // lib/core/local-sites.js: the Sites this computer's own window groups Meter Hosts into.
-const { describe, it, beforeEach } = require('node:test');
+const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -93,5 +93,58 @@ describe('the desktop app\'s own Sites', () => {
       assert.doesNotMatch(read(file), /local-sites|paired-hosts-sites|set-site/, file);
     }
     assert.doesNotMatch(read('lib/core/local-sites.js'), /require\('electron'\)/);
+  });
+});
+
+describe('what compares two Meters, kept in a Site', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { LocalSites: Sites } = require('../lib/core/local-sites');
+  const pin = (letter) => letter.repeat(43);
+  const host = (k, n = 'Host') => ({ k, p: 8380, a: ['10.0.0.5'], n });
+  const A = pin('A'); const B = pin('B'); const C = pin('C');
+  let dir; let sites; let id;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dwm-items-'));
+    sites = new Sites({ userDataDir: dir });
+    sites.place(host(A), { name: 'Hilltop' });
+    id = sites.list()[0].id;
+  });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const swr = (first, second, extra = {}) => ({ kind: 'swr', first, second, ...extra });
+
+  it('is kept with an id of its own, counts as made here, and can be changed and removed', () => {
+    const made = sites.putItem(id, swr({ k: A, m: 'usbmodem:1' }, { k: A, m: 'usbmodem:2' }));
+    assert.equal(made.success, true);
+    assert.match(made.item, /^[0-9A-F-]{36}$/);
+    assert.deepEqual(sites.list()[0].items, [{ id: made.item, kind: 'swr', first: { k: A, m: 'usbmodem:1' }, second: { k: A, m: 'usbmodem:2' } }]);
+    assert.equal(sites.madeHere(sites.find(id)), true);
+    sites.putItem(id, swr({ k: A, m: 'usbmodem:1' }, { k: A, m: 'usbmodem:3' }, { id: made.item, name: ' Antenna ' }));
+    assert.deepEqual(sites.list()[0].items.map((i) => [i.second.m, i.name]), [['usbmodem:3', 'Antenna']]);
+    assert.equal(sites.removeItem(id, made.item).success, true);
+    assert.deepEqual(sites.list()[0].items, []);
+  });
+
+  it('names a Meter Host of another Site only while something compares its Meters', () => {
+    const describe = (k) => (k === B ? host(B, 'Barn') : null);
+    const made = sites.putItem(id, swr({ k: A, m: 'a' }, { k: B, m: 'b' }), describe);
+    assert.deepEqual(sites.list()[0].others.map((h) => h.n), ['Barn']);
+    assert.deepEqual(sites.list()[0].hosts.map((h) => h.k), [A], 'it does not join the Site');
+    sites.removeItem(id, made.item);
+    assert.deepEqual(sites.list()[0].others, []);
+    assert.equal(sites.putItem(id, swr({ k: A, m: 'a' }, { k: C, m: 'c' }), describe).code, 'NO_HOST');
+  });
+
+  it('is refused when any part does not fit, and nothing is kept', () => {
+    const before = JSON.stringify(sites.list());
+    for (const bad of [
+      swr({ k: A, m: '' }, { k: A, m: 'b' }), swr({ k: A, m: 'a|b' }, { k: A, m: 'b' }), swr({ k: A, m: 'x'.repeat(200) }, { k: A, m: 'b' }),
+      { kind: 'SWR!', first: { k: A, m: 'a' }, second: { k: A, m: 'b' } }, swr(null, { k: A, m: 'b' }), swr({ k: A, m: 'a' }, { k: A, m: 'b' }, { id: 'not-an-id' }),
+    ]) assert.equal(sites.putItem(id, bad).success, false);
+    assert.equal(sites.putItem('nope', swr({ k: A, m: 'a' }, { k: A, m: 'b' })).code, 'NO_SITE');
+    assert.equal(JSON.stringify(sites.list()), before);
+    for (let i = 0; i < 16; i += 1) assert.equal(sites.putItem(id, swr({ k: A, m: `a${i}` }, { k: A, m: 'b' })).success, true);
+    assert.equal(sites.putItem(id, swr({ k: A, m: 'one more' }, { k: A, m: 'b' })).success, false, 'a Site holds only so many');
   });
 });

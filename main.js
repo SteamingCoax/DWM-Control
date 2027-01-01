@@ -1038,6 +1038,19 @@ ipcMain.handle('paired-hosts-rename-site', pairedHostsAnswer((_hosts, { id, name
   settleSites();
   return answer;
 }));
+// What compares two Meters, kept in a Site so that it is the same on every device.
+ipcMain.handle('paired-hosts-set-site-item', pairedHostsAnswer((hosts, { site, item }) => {
+  const src = item && typeof item === 'object' ? item : {};
+  if (src.kind !== 'swr' && src.kind !== 'gain') return { success: false, code: 'BAD_REQUEST', error: 'Not a comparison.' };
+  const answer = getLocalSites().putItem(site, src, (k) => meterHostFor(hosts, k));
+  settleSites();
+  return { ...sitesAnswer(answer), ...(answer.item ? { item: answer.item } : {}) };
+}));
+ipcMain.handle('paired-hosts-remove-site-item', pairedHostsAnswer((_hosts, { site, item }) => {
+  const answer = sitesAnswer(getLocalSites().removeItem(site, item));
+  settleSites();
+  return answer;
+}));
 ipcMain.handle('paired-hosts-remove-site', pairedHostsAnswer((_hosts, { id }) => {
   const answer = sitesAnswer(getLocalSites().remove(id));
   settleSites();

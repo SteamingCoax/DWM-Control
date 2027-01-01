@@ -914,8 +914,11 @@ ${remoteName ? '' : `      <button id="meter-${sid}-fw-btn" class="btn btn-secon
         this.refreshMeterBoard();
     };
 
-    DWMControl.prototype.removeSwrCard = function(id) {
+    // fromSite: the Site no longer has it, so there is nothing to take out of the Site.
+    DWMControl.prototype.removeSwrCard = function(id, { fromSite = false } = {}) {
         if (!Array.isArray(this.config.swrCards)) return;
+        const gone = this.config.swrCards.find(c => c.id === id);
+        if (gone && gone.item && !fromSite) this._siteItemForget?.(gone);
         this.config.swrCards = this.config.swrCards.filter(c => c.id !== id);
       if (Array.isArray(this.config.boardCardOrder)) {
         const token = `swr:${id}`;
