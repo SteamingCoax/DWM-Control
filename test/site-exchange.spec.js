@@ -100,7 +100,8 @@ describe('Sites shared with the Meter Hosts they name', () => {
   it('takes the later one when a Meter Host already keeps a later change', async () => {
     const a = peer(A);
     a.store.put(site(ID1, 'Renamed on a phone', [A], { rev: 5, at: 5000 }));
-    local.take(site(ID1, 'Old name', [A], { rev: 2, at: 2000 }));
+    local.take(site(ID1, 'Hilltop', [A], { rev: 1, at: 1000 }));
+    local.rename(ID1, 'Renamed here'); // this window's own change, rev 2
     exchange.hear(A, [site(ID1, 'Hilltop', [A], { rev: 1, at: 1000 })]); // what it said long ago
     await tick(); await tick();
     assert.equal(local.list()[0].name, 'Renamed on a phone');
@@ -134,6 +135,34 @@ describe('Sites shared with the Meter Hosts they name', () => {
       local.take(site(ID2, 'Other', [C]));
       exchange.hear(A, [site(ID1, 'Shared', [B], { rev: 2, at: 2000 }), { id: ID2, rev: 9, at: 9000, removed: true }]);
       assert.deepEqual(local.list().map((s) => [s.name, s.hosts.map((h) => h.k)]), [['Shared', [B]], ['Other', [C]]]);
+    });
+
+    it('cannot reach another Meter Host through this computer', async () => {
+      const a = peer(A); const b = peer(B);
+      b.store.put(site(ID2, 'B\'s own', [B]));
+      local.take(site(ID2, 'B\'s own', [B]));
+      exchange.hear(B, b.store.list());
+      // A says it has a Site that takes B.
+      exchange.hear(A, [site(ID1, 'A took B', [A, B], { rev: 3, at: 3000 })]);
+      await exchange.settle();
+      assert.deepEqual(local.list().map((s) => s.name), ['A took B'], 'this computer shows what A said');
+      assert.deepEqual(b.sent, [], 'but B is told nothing of it');
+      assert.deepEqual(b.store.list().map((s) => s.name), ['B\'s own']);
+      assert.deepEqual(a.sent, []);
+
+      // It stays so after a restart.
+      exchange.stop();
+      local = new LocalSites({ userDataDir: dir });
+      exchange = new SiteExchange({ local, peers: () => peers, minGapMs: 0 });
+      exchange.hear(A, a.store.list()); exchange.hear(B, b.store.list());
+      await exchange.settle();
+      assert.deepEqual(b.sent, []);
+      assert.equal(fs.statSync(path.join(dir, 'sites-from-others.json')).mode & 0o777, 0o600);
+
+      // Once this window changes the Site, that change is this computer's own, and is handed on.
+      local.rename(ID1, 'Renamed here');
+      await exchange.settle();
+      assert.deepEqual(b.store.list().filter((s) => !s.removed).map((s) => s.name), ['Renamed here']);
     });
 
     it('cannot leave a Site that can never be changed again', () => {

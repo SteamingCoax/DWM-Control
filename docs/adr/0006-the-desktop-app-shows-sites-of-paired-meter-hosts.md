@@ -23,11 +23,12 @@ The fingerprint, addresses and name are not secret and go in a file under the ap
 
 ## How Sites are shared
 
-The desktop app does what a phone does (0005): it takes each Site a paired Meter Host keeps that is later than its own, and hands each of its own that is later to the Meter Hosts the Site names, where their "Change sites" switch is on. This computer's own record for phones counts as one of those Meter Hosts while it is one, so a Site made on a phone paired with this computer appears in its window, and the reverse.
+The desktop app does what a phone does (0005): it takes each Site a paired Meter Host keeps that is later than its own, and hands each change made in its own window to the Meter Hosts the Site names, where their "Change sites" switch is on. This computer's own record for phones counts as one of those Meter Hosts while it is one, so a Site made on a phone paired with this computer appears in its window, and the reverse.
 
 What another Meter Host says about Sites is acted on, so it is held tighter than the phones' contract requires:
 
 - A Meter Host may change only a Site that names it, or take itself out of one. It cannot change or remove a Site it has no part in. It can still move another Meter Host into its own Site, which 0005 accepts.
+- A Site is handed to other Meter Hosts only as this computer's own window made it. A version that came from a Meter Host or a phone is shown here and goes no further, so one Meter Host cannot change what another keeps by way of this computer. A phone paired with both still carries it across, as 0005 describes.
 - A Site whose count of changes or time would leave no room to change it again is not taken.
 - A Meter Host named by a Site but not paired here is shown as "Not paired on this computer". The window never asks for its password there: pairing is done with the pairing code that Meter Host shows, so a name and address that arrived inside a Site cannot be used to collect a password for another computer.
 - Forgetting a Meter Host is about this computer only. The Site still names it, for everyone it is shared with.
