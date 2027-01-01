@@ -365,10 +365,15 @@
                         if (isInstallingUpdate) {
                             isInstallingUpdate = false;
                             setButtonState('downloaded');
-                            this.appendOutput(' Install did not restart automatically. Verify this is a packaged app and in /Applications, then try again.');
+                            // /Applications only means something on a Mac.
+                            const onMac = /Mac/i.test(navigator.platform || '');
+                            const advice = onMac
+                                ? 'Ensure you are running the packaged app from /Applications and try again.'
+                                : 'Close the app and open it again, or download the new version from the Releases page and install it by hand.';
+                            this.appendOutput(` Install did not restart automatically. ${advice}`);
                             this.showUpdateNotification(
                                 'Install Not Completed',
-                                'The app did not restart to apply the update. Ensure you are running the packaged app from /Applications and try again.',
+                                `The app did not restart to apply the update. ${advice}`,
                                 'error'
                             );
                         }

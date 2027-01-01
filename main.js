@@ -7,6 +7,7 @@ const dwmCore = require('dwm-core');
 const os = require('os');
 const { resolveDfuUtilPath } = require('./lib/dfu-path');
 const { normalizeUpdateChannel, resolveAllowPrerelease } = require('./lib/update-channel');
+const { describeInstallError } = require('./lib/update-install-error');
 const { AppCore } = require('./lib/core/app-core');
 const { RemoteAccessService } = require('./lib/remote-access');
 const { createRemoteApp, DEFAULT_PORT: NETWORK_DEFAULT_PORT } = require('./lib/web/remote-app');
@@ -43,6 +44,9 @@ let mainWindow;
 
 let updateCheckStarted = false;
 let updateInstallInProgress = false;
+// Set while install-update is inside quitAndInstall(): an error then belongs to that
+// install and is answered there, not reported as a failed update check.
+let installErrorSink = null;
 let updateDownloadedReady = false;
 
 function isMacAppInstalledInApplications() {
@@ -133,6 +137,10 @@ autoUpdater.on('update-not-available', (info) => {
 
 autoUpdater.on('error', (err) => {
   console.log('Error in auto-updater. ' + err);
+  if (installErrorSink) {
+    installErrorSink(err);
+    return;
+  }
   const msg = err?.message || String(err || 'Unknown updater error');
 
   if (msg.includes('Could not get code signature for running application')) {
@@ -1243,8 +1251,29 @@ ipcMain.handle('install-update', async () => {
 
     updateInstallInProgress = true;
     updateDownloadedReady = false;
-    // Parameters: isSilent=false (show installer behavior), isForceRunAfter=true
-    autoUpdater.quitAndInstall(false, true);
+    // On Linux the update is installed inside this call (administrator rights, then
+    // dpkg; or the AppImage file is replaced), and a failure is an 'error' event raised
+    // before it returns, after which the app does not quit. On macOS and Windows the
+    // call only starts the installer, so nothing is caught here.
+    let installError = null;
+    installErrorSink = (err) => { installError = installError || err || new Error('Unknown updater error'); };
+    try {
+      // Parameters: isSilent=false (show installer behavior), isForceRunAfter=true
+      autoUpdater.quitAndInstall(false, true);
+    } finally {
+      installErrorSink = null;
+    }
+    if (installError) {
+      updateInstallInProgress = false;
+      // The downloaded file is still there, so the user can try again.
+      updateDownloadedReady = true;
+      let file = null;
+      try { file = autoUpdater.downloadedUpdateHelper ? autoUpdater.downloadedUpdateHelper.file : null; } catch { file = null; }
+      return {
+        success: false,
+        error: describeInstallError({ platform: process.platform, error: installError, file })
+      };
+    }
     return { success: true };
   } catch (error) {
     updateInstallInProgress = false;
