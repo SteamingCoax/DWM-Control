@@ -597,6 +597,10 @@ describe('remote calls', () => {
     assert.equal((await browser.rpc('sv-ws-export-data', { id: '../../data/network-access' })).success, false);
     await assert.rejects(browser.rpc('sv-ws-save', { id: '../escape', name: 'x', schematic: {} }), /Invalid workspace id/);
 
+    // A log belongs to a tab that is connected: without its event stream the server gives
+    // the tab up after clientGraceMs (120 ms here) and ends its log, which a slow runner
+    // could reach between two of the calls below.
+    await browser.openEvents();
     const log = await browser.rpc('sv-log-open', { header: 'h', filename: '../../../escape' });
     assert.equal(path.dirname(log.filePath), s.core.siteView.getLogsDir());
     assert.equal((await browser.rpc('sv-log-row', { row: '1,2' })).success, true);
