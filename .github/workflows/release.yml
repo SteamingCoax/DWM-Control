@@ -19,6 +19,11 @@ env:
   # A hyphen in the tag (v1.4.0-beta.1) marks a SemVer pre-release. Such tags are
   # created as GitHub pre-releases so they never become the repo's "Latest" release.
   PRERELEASE_FLAG: ${{ contains(github.ref_type == 'tag' && github.ref_name || inputs.release_tag, '-') && '--prerelease' || '' }}
+  # For now a pre-release is built for Intel Macs only: nobody tests betas on Apple
+  # Silicon, and its disk image is the step that stalls. An Apple Silicon Mac that takes
+  # betas gets the Intel build (it runs under Rosetta) and returns to its own build with
+  # the next release that has one. A stable release builds both (package.json).
+  MAC_ARCH_FLAG: ${{ contains(github.ref_type == 'tag' && github.ref_name || inputs.release_tag, '-') && '--x64' || '' }}
 
 jobs:
   publish-mac:
@@ -189,7 +194,7 @@ jobs:
           # empty output folder: three attempts fit inside the job's 90 minutes.
           export RETRY_CLEANUP='killall hdiutil diskimages-helper 2>/dev/null; rm -rf "${MAC_OUT_DIR:?}"'
           COPYFILE_DISABLE=1 build/run-with-retry.sh 3 1500 \
-            npx electron-builder --mac --publish=never --config.directories.output="$MAC_OUT_DIR"
+            npx electron-builder --mac $MAC_ARCH_FLAG --publish=never --config.directories.output="$MAC_OUT_DIR"
 
       - name: Remove build keychain
         if: always()

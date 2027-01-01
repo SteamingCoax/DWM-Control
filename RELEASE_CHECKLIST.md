@@ -137,7 +137,8 @@ The only tier that covers signing, notarization, the Windows installer and WinUS
 step, the three Linux architectures, and the update path itself.
 
 - [ ] `release.yml` finished all three jobs; the release holds the mac DMG and ZIP
-      for x64 and arm64, the Windows Setup EXE, Linux AppImage and deb for x64,
+      for x64 (and for arm64 on a stable release; a pre-release is Intel only for
+      now), the Windows Setup EXE, Linux AppImage and deb for x64,
       arm64 and armv7l, and every `latest*.yml`.
 - [ ] The GitHub release is flagged as a pre-release and is not marked "Latest".
 - [ ] Install beta.N on the Mac, Windows and Linux test machines (`docs/beta-test-sheet.md`
