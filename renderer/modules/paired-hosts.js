@@ -143,6 +143,8 @@
     P._pairedOnEvent = function(event) {
         if (!event || typeof event !== 'object' || !this.pairedHosts) return;
         if (event.type === 'hosts') { this._pairedSubscribe(); return; }
+        // A Site changed somewhere else: on a phone, or on another computer.
+        if (event.type === 'sites') { this._pairedTakeSites(event); return; }
         if (event.type === 'host') {
             if (!event.host || !this.pairedHosts.has(event.host.id)) this._pairedSubscribe();
             else this._pairedApplyHost(event.host);
@@ -247,6 +249,24 @@
                                 <button type="button" class="btn btn-secondary btn-small" data-paired-action="rename-site" aria-label="Rename the site ${esc(site.name)}">Rename</button>
                             </div>
                         </li>`).join('');
+        // Meter Hosts a Site names that this computer is not paired with. They came with
+        // the Site, from another device, so nothing here asks for their password: pairing
+        // is done with the pairing code the Meter Host itself shows.
+        const known = new Set(saved.map(host => host.id));
+        const named = [];
+        for (const site of this._sites || []) {
+            for (const host of site.hosts) {
+                if (known.has(host.k) || (self && self.id === host.k)) continue;
+                known.add(host.k);
+                named.push(`<li class="paired-host paired-host-named" data-paired-host="${esc(host.k)}">
+                            <div class="paired-host-line">
+                                <span class="paired-host-name">${esc(host.n)}</span>
+                                <span class="paired-host-state">Not paired on this computer</span>
+                            </div>
+                            <p class="paired-host-note">The site ${esc(site.name)} names this Meter Host (${esc(host.a.join(', '))}). To see its meters, pair it above with the pairing code it shows under Settings › Network.</p>${this._pairedSiteChoice(host.k, host.n)}
+                        </li>`);
+            }
+        }
         list.innerHTML = own + (saved.length ? saved.map((host) => {
             const link = this.pairedHosts?.get(host.id);
             const state = link ? link.state : 'connecting';
@@ -266,7 +286,7 @@
                                 <button type="button" class="btn btn-secondary btn-small" data-paired-action="password">Connect</button>
                             </div>` : ''}${this._pairedSiteChoice(host.id, host.name)}
                         </li>`;
-        }).join('') : '<li class="paired-host-none">None yet.</li>') + sites;
+        }).join('') : '<li class="paired-host-none">None yet.</li>') + named.join('') + sites;
     };
 
     // The Sites, and whether this computer is itself set to be a Meter Host.
@@ -322,17 +342,19 @@
             const n = records.filter(r => (r.remoteHost || null) === hostId).length;
             return `${n} ${n === 1 ? 'meter' : 'meters'}`;
         };
-        const section = (keyPin) => {
+        const section = (keyPin, named = null) => {
             if (self && keyPin === self.id) return { id: 'host:self', kind: 'host', host: null, title: 'This computer', remote: false, detail: `Meter Host · ${count(null)}` };
             const link = this.pairedHosts?.get(keyPin);
-            if (!link) return null;
+            // A Meter Host the Site names that this computer is not paired with: shown, so
+            // the Site reads the same everywhere, and it says what is missing.
+            if (!link) return named ? { id: `host:${keyPin}`, kind: 'host', host: keyPin, title: named.n, remote: true, detail: 'Not paired on this computer' } : null;
             const state = link.state === 'connected' ? count(keyPin) : (link.error || STATE_TEXT[link.state] || link.state);
             return { id: `host:${keyPin}`, kind: 'host', host: keyPin, title: link.name, remote: true, detail: state };
         };
         const out = [];
         const placed = new Set();
         for (const site of sites) {
-            const members = site.hosts.map(h => section(h.k)).filter(Boolean);
+            const members = site.hosts.map(h => section(h.k, h)).filter(Boolean);
             if (!members.length) continue;
             out.push({ id: `site:${site.id}`, kind: 'site', title: site.name });
             for (const member of members) { out.push(member); placed.add(member.id); }
@@ -443,7 +465,7 @@
         const host = (this._pairedSaved || []).find(h => h.id === id);
         if (!host) return;
         if (button.getAttribute('data-paired-action') === 'forget') {
-            if (!window.confirm(`Forget ${host.name}?\n\nIts meters leave this window and its password is deleted from this computer.`)) return;
+            if (!window.confirm(`Forget ${host.name}?\n\nIts meters leave this window and its password is deleted from this computer. A site that names it still does.`)) return;
             const res = await api().pairedHostForget(id);
             this._pairedSay(res && res.success ? `Forgot ${host.name}.` : this._pairedFailureText(res));
         } else {

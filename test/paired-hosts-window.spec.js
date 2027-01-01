@@ -396,12 +396,14 @@ describe('the Control tab grouped by Site and Meter Host', () => {
     assert.deepEqual(shape(), ['- Tower (0 meters)']);
   });
 
-  it('draws names as text, and leaves out a Site with no Meter Host this window knows', async () => {
+  it('draws names as text, and shows a Meter Host a Site names that is not paired here', async () => {
     main.hosts = [{ ...link(HOST, { name: '<b>T</b>' }), meters: [], history: {} }];
-    main.sites = [site('<i>S</i>', HOST), site('Elsewhere', 'Q'.repeat(43))];
+    main.sites = [site('<i>S</i>', HOST), { ...site('Elsewhere', 'Q'.repeat(43)), hosts: [{ k: 'Q'.repeat(43), p: 1, a: ['x'], n: '<u>Barn</u>' }] }];
     await ctl.setupPairedHosts();
     const sections = ctl._boardSections();
-    assert.deepEqual(sections.map((s) => s.title), ['<i>S</i>', '<b>T</b>', 'Not in a site', 'This computer']);
+    assert.deepEqual(sections.map((s) => s.title), ['<i>S</i>', '<b>T</b>', 'Elsewhere', '<u>Barn</u>', 'Not in a site', 'This computer']);
+    assert.equal(sections.find((s) => s.title === '<u>Barn</u>').detail, 'Not paired on this computer');
+    assert.doesNotMatch(sections.map((s) => ctl._boardSectionHtml(s)).join(''), /<u>/);
     const html = sections.map((s) => ctl._boardSectionHtml(s)).join('');
     assert.doesNotMatch(html, /<b>|<i>/);
     assert.match(html, /&lt;i&gt;S&lt;\/i&gt;/);
@@ -430,6 +432,27 @@ describe('Settings › Network: placing a Meter Host in a Site', () => {
     assert.match(html, /<option value="SITE-1" selected>Hill&lt;top&gt;<\/option>/);
     assert.match(html, /New site…/);
     assert.match(html, /data-paired-site-rename maxlength="48" value="Hill&lt;top&gt;"/);
+  });
+
+  it('follows a Site changed on a phone or another computer, without being asked', () => {
+    main.calls.length = 0;
+    emit({ type: 'sites', success: true, self: main.self, sites: [{ ...main.sites[0], name: 'Renamed elsewhere' }] });
+    assert.match(list.innerHTML, /value="Renamed elsewhere"/);
+    assert.deepEqual(main.calls, [], "it is told, it does not ask");
+  });
+
+  it('lists a Meter Host a Site names that is not paired here, and never asks for its password', () => {
+    const BARN = 'Q'.repeat(43);
+    emit({ type: 'sites', success: true, self: main.self, sites: [{ ...main.sites[0], hosts: [...main.sites[0].hosts, { k: BARN, p: 8380, a: ['10.0.0.9', '<img>'], n: '<b>Barn</b>' }] }] });
+    const html = list.innerHTML;
+    const barn = html.slice(html.indexOf(`data-paired-host="${BARN}"`));
+    const row = barn.slice(0, barn.indexOf('</li>'));
+    assert.match(row, /Not paired on this computer/);
+    assert.match(row, /The site Hill&lt;top&gt; names this Meter Host \(10\.0\.0\.9, &lt;img&gt;\)/);
+    assert.match(row, /pairing code/);
+    assert.doesNotMatch(row, /type="password"|data-paired-password|data-paired-action="forget"/);
+    assert.match(row, /data-paired-site /, 'it can be taken out of the Site');
+    assert.doesNotMatch(html, /<b>Barn|<img>/);
   });
 
   it('sends the choice: an existing Site, none, or a new one by name', async () => {
