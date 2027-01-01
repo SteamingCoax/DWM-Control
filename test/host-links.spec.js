@@ -220,6 +220,22 @@ describe('a Meter Host that cannot be trusted with the window', () => {
     links.stop();
   });
 
+  it('cannot flood the window with readings', async () => {
+    const script = { answer: () => ({ success: true, enabled: true, rateMs: 10, meters: [{ key: 'port:x' }, { key: 'port:y' }], history: {} }) };
+    const { events } = lyingHost(script);
+    await waitFor(() => events.some((e) => e.type === 'meters'));
+    const started = Date.now();
+    events.length = 0;
+    for (let i = 0; i < 5000; i += 1) script.say('meters-event', { type: 'reading', key: 'port:x', reading: { t: i, inst: 1, avg: 1, peak: 1, max: 1, min: 1, dev: 1 } });
+    script.say('meters-event', { type: 'reading', key: 'port:y', reading: { t: 1, inst: 1, avg: 1, peak: 1, max: 1, min: 1, dev: 1 } });
+    const seconds = Math.floor(Date.now() / 1000) - Math.floor(started / 1000) + 1;
+    const forX = events.filter((e) => e.type === 'reading' && e.key.endsWith('port:x')).length;
+    assert.ok(forX <= 250 * seconds, `${forX} readings passed on`);
+    assert.ok(forX >= 250);
+    assert.equal(events.filter((e) => e.key && e.key.endsWith('port:y')).length, 1, 'another meter is not held back by it');
+    links.stop();
+  });
+
   it('is told nothing, and is not tried in a loop, when it shows another key', async () => {
     const { events, calls } = lyingHost({ signIn: { code: 'WRONG_KEY' } });
     await waitFor(() => events.some((e) => e.type === 'host' && e.host.state === 'wrong-key'));
