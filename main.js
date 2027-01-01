@@ -944,6 +944,7 @@ function pairedHostsChanged(answer, retry = null) {
 }
 
 ipcMain.handle('paired-hosts-list', pairedHostsAnswer((hosts) => hosts.list()));
+ipcMain.handle('paired-host-read-code', pairedHostsAnswer((hosts, { code }) => hosts.readCode(code)));
 ipcMain.handle('paired-host-add', pairedHostsAnswer(async (hosts, { code, password }) => {
   const answer = await hosts.pair(code, password);
   return pairedHostsChanged(answer, answer.success ? answer.host.id : null);
