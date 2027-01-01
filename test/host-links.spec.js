@@ -226,13 +226,93 @@ describe('a Meter Host that cannot be trusted with the window', () => {
     await waitFor(() => events.some((e) => e.type === 'meters'));
     const started = Date.now();
     events.length = 0;
-    for (let i = 0; i < 5000; i += 1) script.say('meters-event', { type: 'reading', key: 'port:x', reading: { t: i, inst: 1, avg: 1, peak: 1, max: 1, min: 1, dev: 1 } });
+    for (let i = 0; i < 1500; i += 1) script.say('meters-event', { type: 'reading', key: 'port:x', reading: { t: i, inst: 1, avg: 1, peak: 1, max: 1, min: 1, dev: 1 } });
     script.say('meters-event', { type: 'reading', key: 'port:y', reading: { t: 1, inst: 1, avg: 1, peak: 1, max: 1, min: 1, dev: 1 } });
     const seconds = Math.floor(Date.now() / 1000) - Math.floor(started / 1000) + 1;
     const forX = events.filter((e) => e.type === 'reading' && e.key.endsWith('port:x')).length;
     assert.ok(forX <= 250 * seconds, `${forX} readings passed on`);
     assert.ok(forX >= 250);
     assert.equal(events.filter((e) => e.key && e.key.endsWith('port:y')).length, 1, 'another meter is not held back by it');
+    links.stop();
+  });
+
+  const quiet = { t: 1, inst: 1, avg: 1, peak: 1, max: 1, min: 1, dev: 1 };
+
+  it('is let go of when it sends more than any Meter Host would, and waited for longer each time', async () => {
+    let subscribes = 0;
+    const script = { answer: () => { subscribes += 1; return { success: true, meters: [{ key: 'port:x' }], history: {} }; } };
+    const { events } = lyingHost(script);
+    await waitFor(() => events.some((e) => e.type === 'meters'));
+    const said = script.say;
+    for (let i = 0; i < 9000; i += 1) said('meters-event', { type: 'reading', key: 'port:x', reading: quiet });
+    assert.ok(events.some((e) => e.type === 'host' && e.host.state === 'unreachable'));
+    const count = events.length;
+    for (let i = 0; i < 100; i += 1) said('meters-event', { type: 'reading', key: 'port:x', reading: quiet });
+    assert.equal(events.length, count, 'what still arrives from the old connection is not listened to');
+    assert.equal(links.links.get(HOST).attempt, 1, 'a link that did not stay up does not start its waits afresh');
+    links.stop();
+  });
+
+  it('is asked for the whole picture once at a time, however often it says it has forgotten this viewer', async () => {
+    let asked = 0;
+    let release;
+    const script = { answer: () => { asked += 1; return asked === 1 ? { success: true, meters: [], history: {} } : new Promise((r) => { release = () => r({ success: true, meters: [], history: {} }); }); } };
+    const { events } = lyingHost(script);
+    await waitFor(() => events.some((e) => e.type === 'meters'));
+    for (let i = 0; i < 90; i += 1) script.say('remote-ready', { epoch: `e${i + 2}`, permissions: {} });
+    await waitFor(() => asked === 2);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(asked, 2, 'one question is on its way');
+    release();
+    await waitFor(() => asked === 3);
+    release();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(asked, 3, 'and one more afterwards, not ninety');
+    links.stop();
+  });
+
+  it('cannot make this computer remember an endless stream of made-up meters', async () => {
+    const script = { answer: () => ({ success: true, meters: [{ key: 'port:real' }], history: {} }) };
+    const { events } = lyingHost(script);
+    await waitFor(() => events.some((e) => e.type === 'meters'));
+    const seen = new Set();
+    links.on('event', (e) => { if (e.type === 'meters') e.meters.forEach((m) => seen.add(m.key)); if (e.type === 'meter') seen.add(e.meter.key); });
+    for (let round = 0; round < 40; round += 1) {
+      script.say('meters-event', { type: 'meters', meters: Array.from({ length: 32 }, (_, i) => ({ key: `port:made-up-${round}-${i}` })) });
+      script.say('meters-event', { type: 'meter', meter: { key: `port:one-${round}` } });
+    }
+    assert.ok(seen.size <= 2 * data.LIMITS.meters, `${seen.size} different meters reached the window`);
+    assert.ok(seen.size >= data.LIMITS.meters);
+    // One it has shown before is still welcome.
+    events.length = 0;
+    script.say('meters-event', { type: 'meters', meters: [{ key: 'port:real' }] });
+    assert.deepEqual(events.map((e) => e.meters.map((m) => m.hostKey)), [['port:real']]);
+    links.stop();
+  });
+
+  it('does not make the window redraw for switches that have not changed', async () => {
+    const script = { answer: () => ({ success: true, meters: [], history: {} }) };
+    const { events } = lyingHost(script);
+    await waitFor(() => events.some((e) => e.type === 'meters'));
+    events.length = 0;
+    for (let i = 0; i < 500; i += 1) script.say('remote-permissions', { meterSettings: true });
+    for (let i = 0; i < 500; i += 1) script.say('remote-ready', { epoch: 'e1', permissions: { meterSettings: true } });
+    assert.deepEqual(events, []);
+    script.say('remote-permissions', { meterSettings: true, firmware: true });
+    assert.equal(events.length, 1);
+    links.stop();
+  });
+
+  it('goes without recent readings when the Meter Host has more than this computer takes at once', async () => {
+    const asked = [];
+    const script = { answer: (channel, arg) => {
+      asked.push(arg.historyMs);
+      if (arg.historyMs !== 1) throw Object.assign(new Error('too large'), { code: 'TOO_LARGE' });
+      return { success: true, meters: [{ key: 'port:x' }], history: {} };
+    } };
+    const { events } = lyingHost(script);
+    await waitFor(() => events.some((e) => e.type === 'meters'));
+    assert.deepEqual(asked, [5 * 60 * 1000, 1]);
     links.stop();
   });
 

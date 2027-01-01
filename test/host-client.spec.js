@@ -289,3 +289,43 @@ describe('a computer that is not the paired one', () => {
     assert.doesNotMatch(seen.join(''), /the-real-password|POST|login/);
   });
 });
+
+describe('what the other computer may make this one hold', () => {
+  const { DEFAULTS } = require('../lib/host-client/client');
+
+  it('an answer and an event are small unless the caller asks for more', () => {
+    assert.ok(DEFAULTS.maxResponseBytes <= 256 * 1024);
+    assert.ok(DEFAULTS.maxEventBytes <= 256 * 1024);
+    assert.deepEqual(DEFAULTS.maxBytesFor, {});
+  });
+});
+
+describe('an event stream that never ends an event', () => {
+  it('is refused by its number of lines, whatever they hold', () => {
+    const parser = new EventStreamParser(1e9, 100);
+    assert.throws(() => { for (let i = 0; i < 200; i += 1) parser.feed('data:\n'); }, /too large/);
+    const comments = new EventStreamParser(1e9, 100);
+    assert.throws(() => { for (let i = 0; i < 200; i += 1) comments.feed('x\n'); }, /too large/);
+  });
+
+  it('counts empty values toward its size', () => {
+    const parser = new EventStreamParser(50, 1e9);
+    assert.throws(() => { for (let i = 0; i < 100; i += 1) parser.feed('data:\n'); }, /too large/);
+  });
+
+  it('is not searched from the start again for every small piece', () => {
+    const parser = new EventStreamParser(8 * 1024 * 1024);
+    parser.feed(`data: "${'x'.repeat(4 * 1024 * 1024)}`);
+    const started = process.hrtime.bigint();
+    for (let i = 0; i < 2000; i += 1) parser.feed('y');
+    const ms = Number(process.hrtime.bigint() - started) / 1e6;
+    assert.ok(ms < 500, `${ms} ms for 2000 one-letter pieces`);
+    assert.deepEqual(parser.feed('"\n\n').map((e) => e.data.length), [4 * 1024 * 1024 + 2000]);
+  });
+
+  it('still reads ordinary events, and pings between them cost nothing', () => {
+    const parser = new EventStreamParser(1000, 10);
+    for (let i = 0; i < 500; i += 1) assert.deepEqual(parser.feed(': ping\n\n'), []);
+    assert.deepEqual(parser.feed('id: 7\nevent: meters-event\ndata: {"a":1}\n\n'), [{ id: 7, event: 'meters-event', data: { a: 1 } }]);
+  });
+});
