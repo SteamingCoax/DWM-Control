@@ -424,6 +424,7 @@
         } catch (_) { res = null; }
         this.saveConfig?.();
         if (res) this._pairedTakeSites(res);
+        this._hostDrawBoard?.(); // it is drawn in its Site now, or no longer
     };
 
     // The user removed a card that a Site keeps: it leaves the Site, for everyone.
