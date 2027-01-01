@@ -74,6 +74,7 @@ class DWMControl {
             console.log('DWM Control: Settings dialog setup complete');
 
             this.setupHostPolling();
+            this.setupPairedHosts?.();
             console.log('DWM Control: Host polling setup complete');
 
             this.setupThemeToggle();

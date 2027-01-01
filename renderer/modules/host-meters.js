@@ -63,6 +63,19 @@
         ]);
     }
 
+    // A Meter of another Meter Host (renderer/modules/paired-hosts.js) has that Meter
+    // Host's id here; one of this computer's own has none.
+    P._hostIsRemote = function(record) {
+        return Boolean(record && record.remoteHost);
+    };
+
+    // Where a meter is, for a message: its port here, or the Meter Host that has it.
+    P._hostPlace = function(record) {
+        if (!record) return '';
+        if (record.remoteHost) return `on ${this._pairedHostName?.(record.remoteHost) || 'another Meter Host'}`;
+        return `at ${record.portPath}`;
+    };
+
     // ─── Pure: answer a read from what the host told us ───────────────────────
 
     // Returns the reply for a read command, or null if the command is not a read.
@@ -274,14 +287,15 @@
         record.state.protocolVersion = view.protocolVersion === '1' ? '1' : '2';
         record._hostConnectedAt = Date.now();
         record.protocolVersion = record.state.protocolVersion;
-        if (Number.isFinite(this._hostRateMs)) record.state.pollIntervalMs = this._hostRateMs;
+        const rateMs = record.remoteHost ? this._pairedHostRate?.(record.remoteHost) : this._hostRateMs;
+        if (Number.isFinite(rateMs)) record.state.pollIntervalMs = rateMs;
         record.connectionState = 'connected';
         record.hostReconnecting = false;
         if (!this.activeMeterKey) this.activeMeterKey = key;
         this.isConnected = true;
         if (history) this._hostBackfill(record, history, view.maxPowerW || 0);
 
-        this.appendOutput?.(`Connected to ${record.portPath}`);
+        this.appendOutput?.(record.remoteHost ? `Connected to ${record.friendlyName || 'DWM V2'} ${this._hostPlace(record)}` : `Connected to ${record.portPath}`);
         this.announce?.(`Connected to ${record.friendlyName || 'DWM V2'}`);
         this.updateMeterCardUI?.(key);
         if (typeof this._fwOnReconnected === 'function') this._fwOnReconnected(key);
@@ -294,6 +308,7 @@
         if (view.demo) port.friendlyName = String(view.name || 'Demo meter').replace(/_/g, ' ');
         const record = this.upsertMeterRecord(view.key, port);
         record.isHostedDemo = view.demo === true;
+        record.remoteHost = typeof view.host === 'string' ? view.host : null;
         record.connectionState = 'available';
         return record;
     };
@@ -310,10 +325,10 @@
         if (message) {
             const name = record.friendlyName || 'DWM V2';
             if (PORT_BUSY.test(message)) {
-                this.appendOutput?.(`${name} at ${view.portPath} is in use by another program; the host computer keeps trying.`);
+                this.appendOutput?.(`${name} ${this._hostPlace(record)} is in use by another program; the host computer keeps trying.`);
                 this.announce?.(`${name} is in use by another program.`, { assertive: true });
             } else {
-                this.appendOutput?.(`The host computer could not connect to ${name} at ${view.portPath}: ${message}`);
+                this.appendOutput?.(`The host computer could not connect to ${name} ${this._hostPlace(record)}: ${message}`);
             }
         }
         return true;
@@ -321,6 +336,7 @@
 
     // The card's status line for that, or null when the host has no such trouble with the meter.
     P._hostConnectProblem = function(record) {
+        if (record && record.hostLinkDown) return record.hostLinkDown;
         const message = record && record.hostOpenError;
         if (!message) return null;
         if (PORT_BUSY.test(message)) return 'In use by another program. Close that program and the host computer connects by itself.';
@@ -372,17 +388,22 @@
         if (target === 'disconnected') {
             record.hostReading = null;
             this.resetMeterReadings?.(key);
-            this.appendOutput?.(`Disconnected from ${record.portPath}`);
+            this.appendOutput?.(record.remoteHost ? `Disconnected from ${record.friendlyName || 'DWM V2'} ${this._hostPlace(record)}` : `Disconnected from ${record.portPath}`);
             this.announce?.(`Disconnected from ${record.friendlyName || 'DWM V2'}`);
         } else if (target === 'available' && was === 'connected') {
             // The host lost the meter and is trying again by itself. Say so, as the window's
             // own watchdog used to: silence here would leave a screen reader user guessing.
             const name = record.friendlyName || 'DWM V2';
             record.hostReconnecting = true; // the card's status line says so until the meter is back or goes
-            this.appendOutput?.(`${name} at ${record.portPath} stopped responding; the host computer is reconnecting.`);
-            this.announce?.(`${name} is not responding. Reconnecting.`, { assertive: true });
+            if (record.hostLinkDown) {
+                this.appendOutput?.(`${name} ${this._hostPlace(record)} is out of reach: ${record.hostLinkDown}`);
+                this.announce?.(`${name} is out of reach.`, { assertive: true });
+            } else {
+                this.appendOutput?.(`${name} ${this._hostPlace(record)} stopped responding; the host computer is reconnecting.`);
+                this.announce?.(`${name} is not responding. Reconnecting.`, { assertive: true });
+            }
         } else if (target === 'not-configured') {
-            this.appendOutput?.(`Device at ${record.portPath} did not respond to API probe — not configured for API.`);
+            this.appendOutput?.(`Device ${this._hostPlace(record)} did not respond to API probe — not configured for API.`);
             this.announce?.(`${record.friendlyName || 'DWM V2'} is not configured for the API`, { assertive: true });
         }
         this._hostFixActive();
@@ -429,20 +450,23 @@
         return Boolean(fw.doneAt) && Date.now() - fw.doneAt < UPDATE_HOLD_MS;
     };
 
-    // The whole list: add what is new, drop what is gone.
-    P._hostSyncMeters = function(list, history = {}) {
-        const views = (Array.isArray(list) ? list : []).filter(v => v && typeof v.key === 'string');
+    // The whole list from one source: add what is new, drop what is gone. The source is
+    // this window's own Meter Host (no remoteHost) or one paired Meter Host (its id); a
+    // list from one never adds to or takes from another's Meters.
+    P._hostSyncMeters = function(list, history = {}, remoteHost = null) {
+        const views = (Array.isArray(list) ? list : []).filter(v => v && typeof v.key === 'string' && (v.host || null) === remoteHost);
         const seen = new Set(views.map(v => v.key));
         let changed = false;
 
         for (const [key, record] of [...this.meterRegistry]) {
+            if ((record.remoteHost || null) !== remoteHost) continue;
             if (seen.has(key)) continue;
             if (this._hostHeldForUpdate(record)) continue;
             if (record.connectionState === 'connected') this.stopMeterMonitoring?.(key, true);
             this._hostCloseRawPort(record);
             this.meterRegistry.delete(key);
             changed = true;
-            this.appendOutput?.(`Meter removed: ${record.portPath}`);
+            this.appendOutput?.(`Meter removed: ${remoteHost ? `${record.friendlyName || 'DWM V2'} ${this._hostPlace(record)}` : record.portPath}`);
         }
 
         // Cards first, then state: a card must exist before a meter can show as connected.
@@ -454,7 +478,11 @@
         this._hostFixActive();
         // Only when the set of cards changed: redrawing the board disturbs whoever is using it.
         if (changed) this._hostDrawBoard();
-        for (const view of views) this._hostApplyView(view, { history: history[view.key], deferBoard: true });
+        for (const view of views) {
+            // A key another source already has stays that source's.
+            if ((this.meterRegistry.get(view.key)?.remoteHost || null) !== remoteHost) continue;
+            this._hostApplyView(view, { history: history[view.key], deferBoard: true });
+        }
     };
 
     P._hostOnReading = function(key, reading) {
@@ -483,7 +511,7 @@
         if (!Number.isFinite(ms)) return;
         this._hostRateMs = ms;
         for (const record of this._hostRecords()) {
-            if (record.state) record.state.pollIntervalMs = ms;
+            if (record.state && !record.remoteHost) record.state.pollIntervalMs = ms;
         }
         // On the host computer the rate is this window's own setting, so it is kept.
         if (this.hostIsThisComputer && this.config && this.config.globalSampleIntervalMs !== ms) {
@@ -530,7 +558,8 @@
     // Nothing to follow: the host has not answered, or says it has stopped reading the
     // meters. Its cards are taken away and it is asked again until it answers.
     P._hostWait = function(reason) {
-        const gone = this._hostRecords().filter(r => !this._hostHeldForUpdate(r));
+        // Only this Meter Host's own: the Meters of paired Meter Hosts have their own links.
+        const gone = this._hostRecords().filter(r => !r.remoteHost && !this._hostHeldForUpdate(r));
         for (const record of gone) {
             if (record.connectionState === 'connected') this.stopMeterMonitoring?.(record.key, true);
             this._hostCloseRawPort(record);
@@ -619,7 +648,7 @@
     P._hostCheckFresh = function(now = Date.now()) {
         if (!this._hostActive() || this._hostResyncing) return false;
         const quietMs = Math.max(FRESH_CHECK_MS, (this._hostRateMs || 0) * 5);
-        const quiet = this._hostRecords().some(r => r.connectionState === 'connected'
+        const quiet = this._hostRecords().some(r => !r.remoteHost && r.connectionState === 'connected'
             && now - (r._hostHeardAt || this._hostSyncedAt || now) > quietMs);
         if (!quiet && now - (this._hostSyncedAt || now) < RESYNC_MS) return false;
         this._hostResyncing = true;

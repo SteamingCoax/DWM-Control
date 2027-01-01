@@ -79,6 +79,7 @@
                             <button type="button" class="btn btn-secondary btn-small" id="network-sign-out-all">Sign out all browsers</button>
                         </div>
                     </div>
+                    ${typeof this._renderPairedHosts === 'function' ? this._renderPairedHosts() : ''}
                 </div>
                 <div id="network-remote" class="network-remote" hidden>
                     <div class="sv-props-section">
@@ -247,6 +248,7 @@
     try {
       const state = await api.networkGetState();
       this._applyNetworkState(state);
+      this._refreshPairedHosts?.();
       return state;
     } catch (_) {
       return null; // bridge unavailable
@@ -292,6 +294,7 @@
   P._bindSettingsNetwork = function() {
     const $ = (id) => document.getElementById(id);
     const api = window.electronAPI;
+    this._bindPairedHosts?.();
 
     $('network-enabled')?.addEventListener('change', (event) => {
       this._networkUpdate({ enabled: Boolean(event.target.checked) });
