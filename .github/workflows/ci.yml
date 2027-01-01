@@ -274,3 +274,27 @@ jobs:
         run: |
           APP_DIR="$(find dist -maxdepth 1 -type d -name 'linux-unpacked' | head -n 1)"
           env -u DISPLAY ELECTRON_RUN_AS_NODE=1 "$APP_DIR/dwm-control" "$APP_DIR/resources/app.asar/lib/web/headless.js" --help | grep -q "set-password"
+
+      # An update from inside the app installs the downloaded deb with lib/linux-deb-install.js.
+      # The runner's account may use sudo without a password, as the first account on
+      # Raspberry Pi OS may, so this is the path that asks the user nothing.
+      - name: Install the deb the way an update does
+        run: |
+          DEB="$(realpath "$(find dist -maxdepth 1 -name '*.deb' | head -n 1)")"
+          node -e '
+            const fs = require("fs");
+            const { installDeb } = require("./lib/linux-deb-install");
+            (async () => {
+              const good = await installDeb({ file: process.argv[1] });
+              console.log(good);
+              if (!good.ok || good.how !== "sudo") process.exit(1);
+              const bad = process.argv[1].replace(/\.deb$/, "-bad.deb");
+              fs.writeFileSync(bad, "not a package");
+              const refused = await installDeb({ file: bad });
+              console.log(refused);
+              if (refused.ok || refused.reason !== "failed") process.exit(1);
+            })();
+          ' "$DEB"
+          dpkg -s dwm-control | grep -q "Status: install ok installed"
+          test -x "/opt/DWM Control/dwm-control"
+          test -x /usr/bin/dwm-control-server

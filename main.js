@@ -7,7 +7,8 @@ const dwmCore = require('dwm-core');
 const os = require('os');
 const { resolveDfuUtilPath } = require('./lib/dfu-path');
 const { normalizeUpdateChannel, resolveAllowPrerelease } = require('./lib/update-channel');
-const { describeInstallError } = require('./lib/update-install-error');
+const { describeInstallError, describeDebFailure } = require('./lib/update-install-error');
+const { installDeb } = require('./lib/linux-deb-install');
 const { AppCore } = require('./lib/core/app-core');
 const { RemoteAccessService } = require('./lib/remote-access');
 const { createRemoteApp, DEFAULT_PORT: NETWORK_DEFAULT_PORT } = require('./lib/web/remote-app');
@@ -1249,12 +1250,44 @@ ipcMain.handle('install-update', async () => {
       }
     }
 
+    let downloaded = null;
+    try { downloaded = autoUpdater.downloadedUpdateHelper ? autoUpdater.downloadedUpdateHelper.file : null; } catch { downloaded = null; }
+
+    // A .deb is installed here, not by electron-updater: without a password where the
+    // account needs none, else through the system's own prompt, and without blocking
+    // the window meanwhile (lib/linux-deb-install.js).
+    if (process.platform === 'linux' && typeof downloaded === 'string' && downloaded.endsWith('.deb')) {
+      updateInstallInProgress = true;
+      let result;
+      try {
+        result = await installDeb({ file: downloaded });
+      } catch (error) {
+        result = { ok: false, reason: 'failed', detail: error && error.message };
+      }
+      if (result.ok) {
+        console.log(`Update ${result.version} installed (${result.how}); restarting.`);
+        updateDownloadedReady = false;
+        setImmediate(() => {
+          app.relaunch();
+          app.quit();
+        });
+        return { success: true };
+      }
+      updateInstallInProgress = false;
+      console.log(`Update not installed: ${result.reason} ${result.detail || ''}`);
+      let shown = false;
+      if (result.reason !== 'dismissed') {
+        // The file is good; only the rights were missing. Put it in front of the user.
+        try { shell.showItemInFolder(downloaded); shown = true; } catch { shown = false; }
+      }
+      return { success: false, error: describeDebFailure(result, shown) };
+    }
+
     updateInstallInProgress = true;
     updateDownloadedReady = false;
-    // On Linux the update is installed inside this call (administrator rights, then
-    // dpkg; or the AppImage file is replaced), and a failure is an 'error' event raised
-    // before it returns, after which the app does not quit. On macOS and Windows the
-    // call only starts the installer, so nothing is caught here.
+    // For an AppImage the file is replaced inside this call, and a failure is an
+    // 'error' event raised before it returns, after which the app does not quit. On
+    // macOS and Windows the call only starts the installer, so nothing is caught here.
     let installError = null;
     installErrorSink = (err) => { installError = installError || err || new Error('Unknown updater error'); };
     try {
@@ -1267,11 +1300,9 @@ ipcMain.handle('install-update', async () => {
       updateInstallInProgress = false;
       // The downloaded file is still there, so the user can try again.
       updateDownloadedReady = true;
-      let file = null;
-      try { file = autoUpdater.downloadedUpdateHelper ? autoUpdater.downloadedUpdateHelper.file : null; } catch { file = null; }
       return {
         success: false,
-        error: describeInstallError({ platform: process.platform, error: installError, file })
+        error: describeInstallError({ platform: process.platform, error: installError })
       };
     }
     return { success: true };

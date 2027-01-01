@@ -3,80 +3,70 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { describeInstallError, byHand } = require('../lib/update-install-error');
+const { describeInstallError, describeDebFailure } = require('../lib/update-install-error');
 
-const DEB = '/home/pi/.cache/dwm-control-updater/pending/DWM-Control-1.5.0-beta.13-Linux-arm64.deb';
+describe('describeDebFailure', () => {
+  it('asks only for another press when the prompt was closed', () => {
+    const text = describeDebFailure({ reason: 'dismissed' }, false);
+    assert.match(text, /request for administrator rights was closed/);
+    assert.match(text, /try again/);
+  });
+
+  it('points at the file it showed, or at the Releases page', () => {
+    assert.match(describeDebFailure({ reason: 'no-way' }, true), /shown in your file manager: open it/);
+    assert.match(describeDebFailure({ reason: 'no-way' }, false), /Releases page/);
+  });
+
+  it('passes on the reason on one line, bounded', () => {
+    const text = describeDebFailure({ reason: 'failed', detail: `dpkg: error: locked\n${'x'.repeat(2000)}` }, true);
+    assert.ok(text.startsWith('The update could not be installed: dpkg: error: locked x'));
+    assert.ok(!/[\n\r]/.test(text));
+    assert.ok(text.length < 600);
+    assert.equal(typeof describeDebFailure(undefined, false), 'string');
+  });
+
+  it('never asks the user to type a command', () => {
+    const all = [
+      describeDebFailure({ reason: 'dismissed' }, false),
+      describeDebFailure({ reason: 'no-way' }, true),
+      describeDebFailure({ reason: 'failed', detail: 'x' }, false),
+      describeInstallError({ platform: 'linux', error: new Error('APPIMAGE env is not defined') }),
+      describeInstallError({ platform: 'linux', error: new Error('boom') }),
+    ];
+    for (const text of all) assert.ok(!/sudo|dpkg -i|terminal|run this/i.test(text), text);
+  });
+});
 
 describe('describeInstallError', () => {
-  it('says the request for administrator rights was dismissed, and how to install by hand', () => {
-    const text = describeInstallError({ platform: 'linux', error: new Error('Command pkexec exited with code 126'), file: DEB });
-    assert.match(text, /administrator rights was dismissed/);
-    assert.ok(text.includes(`sudo dpkg -i '${DEB}'`));
-  });
-
-  it('says nothing could ask for administrator rights', () => {
-    const text = describeInstallError({ platform: 'linux', error: new Error('Command pkexec exited with code 127'), file: DEB });
-    assert.match(text, /nothing on this computer could ask/);
-    assert.ok(text.includes('sudo dpkg -i'));
-  });
-
-  it('gives any other exit code as it is', () => {
-    const text = describeInstallError({ platform: 'linux', error: new Error('Command sudo exited with code 1'), file: DEB });
-    assert.match(text, /stopped with code 1\./);
-  });
-
   it('explains a copy that was not started from its AppImage', () => {
-    const text = describeInstallError({ platform: 'linux', error: new Error('APPIMAGE env is not defined'), file: null });
-    assert.match(text, /not started from its AppImage file/);
-    assert.ok(!text.includes('dpkg'));
+    assert.match(describeInstallError({ platform: 'linux', error: new Error('APPIMAGE env is not defined') }), /not started from its AppImage file/);
   });
 
-  it('keeps the updater\'s own words for anything else, on one line and bounded', () => {
-    const text = describeInstallError({ platform: 'linux', error: new Error(`dpkg broke\n${'x'.repeat(2000)}`), file: DEB });
-    assert.ok(text.startsWith('The update could not be installed: dpkg broke x'));
-    assert.ok(!/[\n\r]/.test(text));
-    assert.ok(text.length < 1700);
-  });
-
-  it('never offers a dpkg command without a .deb file to name', () => {
-    for (const file of [null, undefined, 42, '/tmp/update.AppImage', '']) {
-      const text = describeInstallError({ platform: 'linux', error: new Error('Command pkexec exited with code 127'), file });
-      assert.ok(!text.includes('dpkg'), String(file));
-      assert.match(text, /Releases page/);
-    }
-  });
-
-  it('does not talk about dpkg on macOS or Windows', () => {
+  it('keeps the updater\'s own words elsewhere', () => {
     for (const platform of ['darwin', 'win32']) {
-      const text = describeInstallError({ platform, error: new Error('it failed'), file: DEB });
-      assert.equal(text, 'The update could not be installed: it failed');
+      assert.equal(describeInstallError({ platform, error: new Error('it failed') }), 'The update could not be installed: it failed');
     }
     assert.equal(describeInstallError({ platform: 'darwin' }), 'The update could not be installed.');
     assert.equal(typeof describeInstallError(), 'string');
   });
 });
 
-describe('byHand', () => {
-  it('quotes the path', () => {
-    assert.equal(byHand('/tmp/a b.deb'), "sudo dpkg -i '/tmp/a b.deb'");
-  });
-
-  it('gives no command for a path that could break out of the quotes', () => {
-    for (const file of ["/tmp/a'; rm -rf ~; '.deb", '/tmp/a\n.deb', `/tmp/${'a'.repeat(1100)}.deb`]) {
-      assert.equal(byHand(file), '', file.slice(0, 30));
-    }
-  });
-});
-
 describe('install-update in main.js', () => {
   const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  const handler = main.slice(main.indexOf("ipcMain.handle('install-update'"));
+  const body = handler.slice(0, handler.indexOf("ipcMain.handle('", 10));
 
-  it('answers with the install error instead of reporting a failed update check', () => {
-    const handler = main.slice(main.indexOf("ipcMain.handle('install-update'"));
-    const body = handler.slice(0, handler.indexOf("ipcMain.handle('", 10));
+  it('installs a .deb itself and restarts only when that worked', () => {
+    const deb = body.slice(body.indexOf("downloaded.endsWith('.deb')"), body.indexOf('autoUpdater.quitAndInstall'));
+    assert.match(deb, /await installDeb\(\{ file: downloaded \}\)/);
+    assert.ok(deb.indexOf('if (result.ok)') < deb.indexOf('app.relaunch()'));
+    assert.ok(deb.indexOf('app.relaunch()') < deb.indexOf('describeDebFailure'));
+    assert.ok(!deb.includes('quitAndInstall'));
+  });
+
+  it('answers with an install error instead of reporting a failed update check', () => {
     assert.match(body, /installErrorSink = \(err\)/);
     assert.match(body, /finally \{\s*installErrorSink = null;/);
-    assert.match(body, /describeInstallError\(\{ platform: process\.platform, error: installError, file \}\)/);
     const onError = main.slice(main.indexOf("autoUpdater.on('error'"));
     assert.ok(onError.indexOf('installErrorSink(err)') < onError.indexOf("webContents.send('update-error'"));
   });
@@ -88,8 +78,7 @@ describe('the window\'s own message when the app does not restart', () => {
   it('mentions /Applications only on a Mac', () => {
     const at = source.indexOf('/Applications only means something on a Mac');
     assert.ok(at > 0);
-    const part = source.slice(at, at + 900);
-    assert.match(part, /onMac\s*\?\s*'Ensure you are running the packaged app from \/Applications/);
+    assert.match(source.slice(at, at + 900), /onMac\s*\?\s*'Ensure you are running the packaged app from \/Applications/);
     assert.equal(source.split('/Applications').length - 1, 2);
   });
 });
