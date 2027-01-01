@@ -462,7 +462,7 @@ describe(`[${BROWSER}] on a phone`, () => {
     });
 
     assert.equal(layout.scrollWidth, layout.width, 'the page does not scroll sideways');
-    assert.deepEqual(layout.tabs.map((t) => t.text), ['Control', 'Firmware Upload', 'De-Embed', 'Site View']);
+    assert.deepEqual(layout.tabs.map((t) => t.text), ['Control', 'Firmware Upload', 'De-Embed', 'Schematic']);
     for (const item of [...layout.tabs, ...layout.actions, ...layout.buttons]) {
       assert.ok(item.left >= 0 && item.right <= layout.width, `${item.text || item.sel} is inside the screen (${item.left}..${item.right})`);
     }
