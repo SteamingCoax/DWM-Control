@@ -17,6 +17,7 @@
     }
     const P = DWMControl.prototype;
     const BACKFILL_MS = 5 * 60 * 1000;
+    const NEW_SITE = '+new';
     const api = () => window.electronAPI || {};
 
     // What a link's state means, in the list and on a card of a Meter it cannot reach.
@@ -68,7 +69,7 @@
                 this.updateMeterCardUI?.(record.key);
             }
         }
-        if (before && before.name !== host.name && this._pairedRecords(host.id).length) this._hostDrawBoard();
+        if (!before || before.name !== host.name || before.state !== host.state || before.error !== host.error) this._hostDrawBoard();
         if (!before || before.state !== host.state) {
             this.appendOutput?.(`Meter Host ${host.name}: ${host.state === 'connected' ? 'connected' : (host.error || STATE_TEXT[host.state] || host.state)}`);
         }
@@ -86,17 +87,20 @@
         }
         if (asked !== this._pairedAsked || !res || res.success !== true || !Array.isArray(res.hosts)) return false;
         const wanted = new Set(res.hosts.map(h => h.id));
+        let gone = false;
         for (const id of [...this.pairedHosts.keys()]) {
             if (wanted.has(id)) continue;
             this.pairedHosts.delete(id);
             this._hostSyncMeters([], {}, id);
+            gone = true;
         }
         for (const host of res.hosts) {
             const { meters, history, ...view } = host;
             this._pairedApplyHost(view);
             if (view.state === 'connected') this._pairedSyncMeters(view.id, meters, history);
         }
-        this._pairedRenderList();
+        if (gone) this._hostDrawBoard(); // its heading goes too
+        await this._pairedLoadSites();
         return true;
     };
 
@@ -149,7 +153,7 @@
         if (!this._pairedAvailable()) return '';
         return `<div class="sv-props-section" id="paired-hosts">
                         <div class="sv-props-title">Other Meter Hosts</div>
-                        <p class="settings-help" id="paired-hosts-help">Show the meters of another computer running DWM Control on this window's Control tab. On that computer, open Settings › Network, turn on network access and copy its pairing code. Its own remote-control switches decide what this computer may change there.</p>
+                        <p class="settings-help" id="paired-hosts-help">Show the meters of another computer running DWM Control on this window's Control tab, grouped by Meter Host and by the Site you place each one in. On that computer, open Settings › Network, turn on network access and copy its pairing code. Its own remote-control switches decide what this computer may change there.</p>
                         <ul class="paired-hosts-list" id="paired-hosts-list" aria-label="Paired Meter Hosts"></ul>
                         <div class="sv-props-field">
                             <label class="sv-props-label" for="paired-host-code">Pairing code</label>
@@ -179,12 +183,41 @@
         return (res && res.error) || 'That did not work.';
     };
 
+    // The choice of Site for one Meter Host: none, one that exists, or a new one.
+    P._pairedSiteChoice = function(hostId, hostName) {
+        const esc = (value) => this.escapeHtml(value);
+        const sites = this._sites || [];
+        const current = sites.find(site => site.hosts.some(h => h.k === hostId));
+        const naming = this._pairedNamingSiteFor === hostId;
+        const options = [`<option value=""${current || naming ? '' : ' selected'}>No site</option>`]
+            .concat(sites.map(site => `<option value="${esc(site.id)}"${!naming && current && current.id === site.id ? ' selected' : ''}>${esc(site.name)}</option>`))
+            .concat(`<option value="${NEW_SITE}"${naming ? ' selected' : ''}>New site…</option>`);
+        return `<div class="network-inline paired-host-site">
+                                <label>Site <select class="form-select form-select-sm" data-paired-site aria-label="Site for ${esc(hostName)}">${options.join('')}</select></label>${naming ? `
+                                <input type="text" class="sv-props-input" data-paired-site-name maxlength="48" placeholder="Name of the new site" aria-label="Name of the new site for ${esc(hostName)}">
+                                <button type="button" class="btn btn-secondary btn-small" data-paired-action="new-site">Create</button>` : ''}
+                            </div>`;
+    };
+
     P._pairedRenderList = function() {
         const list = document.getElementById('paired-hosts-list');
         if (!list) return;
         const esc = (value) => this.escapeHtml(value);
         const saved = this._pairedSaved || [];
-        list.innerHTML = saved.length ? saved.map((host) => {
+        const self = this._selfHost;
+        const own = self ? `<li class="paired-host paired-host-self" data-paired-host="${esc(self.id)}">
+                            <div class="paired-host-line">
+                                <span class="paired-host-name">This computer</span>
+                                <span class="paired-host-state">A Meter Host named ${esc(self.name)}</span>
+                            </div>${this._pairedSiteChoice(self.id, 'this computer')}
+                        </li>` : '';
+        const sites = (this._sites || []).map(site => `<li class="paired-host paired-site" data-paired-site-id="${esc(site.id)}">
+                            <div class="network-inline">
+                                <label>Site name <input type="text" class="sv-props-input" data-paired-site-rename maxlength="48" value="${esc(site.name)}"></label>
+                                <button type="button" class="btn btn-secondary btn-small" data-paired-action="rename-site" aria-label="Rename the site ${esc(site.name)}">Rename</button>
+                            </div>
+                        </li>`).join('');
+        list.innerHTML = own + (saved.length ? saved.map((host) => {
             const link = this.pairedHosts?.get(host.id);
             const state = link ? link.state : 'connecting';
             const status = link && link.state !== 'connected' && link.error ? link.error : (STATE_TEXT[state] || state);
@@ -201,9 +234,119 @@
                             <div class="network-inline">
                                 <input type="password" class="sv-props-input" data-paired-password autocomplete="off" maxlength="1024" aria-label="Password for ${esc(host.name)}">
                                 <button type="button" class="btn btn-secondary btn-small" data-paired-action="password">Connect</button>
-                            </div>` : ''}
+                            </div>` : ''}${this._pairedSiteChoice(host.id, host.name)}
                         </li>`;
-        }).join('') : '<li class="paired-host-none">None yet.</li>';
+        }).join('') : '<li class="paired-host-none">None yet.</li>') + sites;
+    };
+
+    // The Sites, and whether this computer is itself set to be a Meter Host.
+    P._pairedLoadSites = async function() {
+        if (typeof api().pairedHostsSites !== 'function') return;
+        let res;
+        try { res = await api().pairedHostsSites(); } catch (_) { return; }
+        this._pairedTakeSites(res);
+    };
+
+    P._pairedTakeSites = function(res) {
+        if (!res || !Array.isArray(res.sites)) return;
+        const before = JSON.stringify([this._sites, this._selfHost]);
+        this._sites = res.sites;
+        this._selfHost = res.self && typeof res.self.id === 'string' ? res.self : null;
+        if (before !== JSON.stringify([this._sites, this._selfHost])) this._hostDrawBoard();
+        this._pairedRenderList();
+    };
+
+    P._pairedSetSite = async function(hostId, site) {
+        let res;
+        try { res = await api().pairedHostSetSite(hostId, site); } catch (error) { res = { success: false, error: error.message }; }
+        this._pairedNamingSiteFor = null;
+        this._pairedSay(res && res.success ? '' : this._pairedFailureText(res));
+        this._pairedTakeSites(res);
+        this._pairedRenderList();
+    };
+
+    P._pairedListChange = function(event) {
+        const select = event.target?.closest?.('[data-paired-site]');
+        const row = select?.closest?.('[data-paired-host]');
+        if (!select || !row) return;
+        const hostId = row.getAttribute('data-paired-host');
+        if (select.value === NEW_SITE) {
+            this._pairedNamingSiteFor = hostId;
+            this._pairedRenderList();
+            return;
+        }
+        this._pairedSetSite(hostId, select.value ? { id: select.value } : null);
+    };
+
+    // ─── The Control tab, grouped by Site and Meter Host ──────────────────────
+
+    // The headings of the board, in order, or null when there is nothing to group: no
+    // paired Meter Host and no Site, which is the board as it always was.
+    P._boardSections = function() {
+        const paired = this.pairedHosts ? [...this.pairedHosts.values()] : [];
+        const sites = this._sites || [];
+        if (!paired.length && !sites.length) return null;
+        const self = this._selfHost || null;
+        const records = [...this.meterRegistry.values()];
+        const count = (hostId) => {
+            const n = records.filter(r => (r.remoteHost || null) === hostId).length;
+            return `${n} ${n === 1 ? 'meter' : 'meters'}`;
+        };
+        const section = (keyPin) => {
+            if (self && keyPin === self.id) return { id: 'host:self', kind: 'host', host: null, title: 'This computer', remote: false, detail: `Meter Host · ${count(null)}` };
+            const link = this.pairedHosts?.get(keyPin);
+            if (!link) return null;
+            const state = link.state === 'connected' ? count(keyPin) : (link.error || STATE_TEXT[link.state] || link.state);
+            return { id: `host:${keyPin}`, kind: 'host', host: keyPin, title: link.name, remote: true, detail: state };
+        };
+        const out = [];
+        const placed = new Set();
+        for (const site of sites) {
+            const members = site.hosts.map(h => section(h.k)).filter(Boolean);
+            if (!members.length) continue;
+            out.push({ id: `site:${site.id}`, kind: 'site', title: site.name });
+            for (const member of members) { out.push(member); placed.add(member.id); }
+        }
+        const rest = [];
+        if (!placed.has('host:self')) {
+            // This computer is a Meter Host when it is set to be one, with or without meters.
+            if (self) rest.push(section(self.id));
+            else if (records.some(r => !r.remoteHost)) rest.push({ id: 'host:self', kind: 'host', host: null, title: 'This computer', remote: false, detail: count(null) });
+        }
+        for (const link of paired) if (!placed.has(`host:${link.id}`)) rest.push(section(link.id));
+        if (rest.length && out.length) out.push({ id: 'site:none', kind: 'site', title: 'Not in a site' });
+        return out.concat(rest);
+    };
+
+    // The board's cards under those headings: each Meter under its Meter Host, in the
+    // user's own order, then whatever compares Meters.
+    P._boardSequence = function(sections, boardOrder) {
+        const meterOf = (token) => (token.startsWith('meter:') ? this.meterRegistry.get(token.slice(6)) : null);
+        const used = new Set();
+        const sequence = [];
+        for (const section of sections) {
+            sequence.push({ section });
+            if (section.kind !== 'host') continue;
+            for (const token of boardOrder) {
+                const record = meterOf(token);
+                if (!record || used.has(token) || (record.remoteHost || null) !== section.host) continue;
+                used.add(token);
+                sequence.push({ token });
+            }
+        }
+        const rest = boardOrder.filter(token => !used.has(token) && (token.startsWith('swr:') || meterOf(token)));
+        if (rest.length) {
+            sequence.push({ section: { id: 'site:comparisons', kind: 'site', title: 'Comparisons' } });
+            for (const token of rest) sequence.push({ token });
+        }
+        return sequence;
+    };
+
+    P._boardSectionHtml = function(section) {
+        const esc = (value) => this.escapeHtml(value);
+        const remote = section.remote ? '<span class="meter-remote-badge">Remote</span>' : '';
+        const detail = section.detail ? `<span class="board-section-detail">${esc(section.detail)}</span>` : '';
+        return `<div class="board-section board-section-${section.kind === 'site' ? 'site' : 'host'}${section.remote ? ' board-section-remote' : ''}" data-section-id="${esc(section.id)}" role="heading" aria-level="2"><span class="board-section-title">${esc(section.title)}</span>${remote}${detail}</div>`;
     };
 
     P._refreshPairedHosts = async function() {
@@ -249,9 +392,24 @@
 
     P._pairedListClick = async function(event) {
         const button = event.target?.closest?.('[data-paired-action]');
+        if (button?.getAttribute('data-paired-action') === 'rename-site') {
+            const siteRow = button.closest('[data-paired-site-id]');
+            const name = siteRow?.querySelector('[data-paired-site-rename]')?.value || '';
+            let res;
+            try { res = await api().pairedHostsRenameSite(siteRow.getAttribute('data-paired-site-id'), name); } catch (error) { res = { success: false, error: error.message }; }
+            this._pairedSay(res && res.success ? 'Site renamed.' : this._pairedFailureText(res));
+            this._pairedTakeSites(res);
+            return;
+        }
         const row = button?.closest?.('[data-paired-host]');
         if (!button || !row) return;
         const id = row.getAttribute('data-paired-host');
+        if (button.getAttribute('data-paired-action') === 'new-site') {
+            const name = row.querySelector('[data-paired-site-name]')?.value || '';
+            if (!name.trim()) { this._pairedSay('Type a name for the new site.'); return; }
+            await this._pairedSetSite(id, { name });
+            return;
+        }
         const host = (this._pairedSaved || []).find(h => h.id === id);
         if (!host) return;
         if (button.getAttribute('data-paired-action') === 'forget') {
@@ -277,6 +435,7 @@
         if (!this._pairedAvailable()) return;
         document.getElementById('paired-host-add')?.addEventListener('click', () => this._pairedAdd());
         document.getElementById('paired-hosts-list')?.addEventListener('click', (event) => this._pairedListClick(event));
+        document.getElementById('paired-hosts-list')?.addEventListener('change', (event) => this._pairedListChange(event));
         for (const id of ['paired-host-code', 'paired-host-password']) {
             document.getElementById(id)?.addEventListener('keydown', (event) => { if (event.key === 'Enter') this._pairedAdd(); });
         }

@@ -475,8 +475,32 @@
           if (!swrCardMap.has(el.dataset.swrId)) el.remove();
         });
 
+        // With other Meter Hosts paired, or Sites made, the cards are grouped under headings
+        // (renderer/modules/paired-hosts.js). Otherwise the board is as it always was.
+        const sections = typeof this._boardSections === 'function' ? this._boardSections() : null;
+        const sequence = sections ? this._boardSequence(sections, boardOrder) : boardOrder.map(token => ({ token }));
+        const headings = new Set(sequence.filter(entry => entry.section).map(entry => entry.section.id));
+        board.querySelectorAll('.board-section').forEach(el => {
+          if (!headings.has(el.dataset.sectionId)) el.remove();
+        });
+
         // Build/refresh cards in configured mixed order.
-        boardOrder.forEach((token, index) => {
+        sequence.forEach(({ token, section }, index) => {
+          if (section) {
+            const html = this._boardSectionHtml(section);
+            let headEl = [...board.querySelectorAll('.board-section')].find(el => el.dataset.sectionId === section.id);
+            if (!headEl || headEl.dataset.drawn !== html) {
+              const wrapper = document.createElement('div');
+              wrapper.innerHTML = html;
+              const fresh = wrapper.firstElementChild;
+              fresh.dataset.drawn = html;
+              if (headEl) headEl.replaceWith(fresh);
+              headEl = fresh;
+            }
+            board.insertBefore(headEl, board.children[index] || null);
+            return;
+          }
+
           if (token.startsWith('meter:')) {
             const key = token.slice(6);
             const record = this.meterRegistry.get(key);
