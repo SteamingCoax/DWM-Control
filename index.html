@@ -403,18 +403,19 @@
         </aside>
     </div>
 
-    <!-- App Settings dialog (panels rendered by renderer/modules/settings.js) -->
-    <dialog id="app-settings-dialog" class="app-settings-dialog" aria-labelledby="app-settings-title">
-        <div class="app-settings-header">
+    <!-- Settings: a page over the main area, not a pop-up (panels rendered by renderer/modules/settings.js).
+         It keeps the id it had as a dialog. -->
+    <section id="app-settings-dialog" class="app-settings-page" aria-labelledby="app-settings-title" hidden>
+        <div class="app-settings-side">
+            <button type="button" id="app-settings-close" class="app-settings-back">← Back</button>
             <h2 id="app-settings-title">Settings</h2>
-            <button id="app-settings-close" class="btn btn-text btn-small" aria-label="Close settings">✕</button>
-        </div>
-        <div class="settings-tabs" role="tablist" aria-label="Settings sections">
-            <button class="settings-tab active" role="tab" id="settings-tab-general" data-settings-tab="general" aria-controls="settings-panel-general" aria-selected="true" tabindex="0">General</button>
-            <button class="settings-tab" role="tab" id="settings-tab-control" data-settings-tab="control" aria-controls="settings-panel-control" aria-selected="false" tabindex="-1">Control</button>
-            <button class="settings-tab" role="tab" id="settings-tab-accessibility" data-settings-tab="accessibility" aria-controls="settings-panel-accessibility" aria-selected="false" tabindex="-1">Accessibility</button>
-            <button class="settings-tab" role="tab" id="settings-tab-updates" data-settings-tab="updates" aria-controls="settings-panel-updates" aria-selected="false" tabindex="-1">Updates</button>
-            <button class="settings-tab" role="tab" id="settings-tab-network" data-settings-tab="network" aria-controls="settings-panel-network" aria-selected="false" tabindex="-1">Network</button>
+            <div class="settings-tabs" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
+                <button type="button" class="settings-tab active" role="tab" id="settings-tab-general" data-settings-tab="general" aria-controls="settings-panel-general" aria-selected="true" tabindex="0">General</button>
+                <button type="button" class="settings-tab" role="tab" id="settings-tab-control" data-settings-tab="control" aria-controls="settings-panel-control" aria-selected="false" tabindex="-1">Control</button>
+                <button type="button" class="settings-tab" role="tab" id="settings-tab-accessibility" data-settings-tab="accessibility" aria-controls="settings-panel-accessibility" aria-selected="false" tabindex="-1">Accessibility</button>
+                <button type="button" class="settings-tab" role="tab" id="settings-tab-updates" data-settings-tab="updates" aria-controls="settings-panel-updates" aria-selected="false" tabindex="-1">Updates</button>
+                <button type="button" class="settings-tab" role="tab" id="settings-tab-network" data-settings-tab="network" aria-controls="settings-panel-network" aria-selected="false" tabindex="-1">Network</button>
+            </div>
         </div>
         <div class="app-settings-body">
             <section id="settings-panel-general" class="settings-panel active" role="tabpanel" aria-labelledby="settings-tab-general"></section>
@@ -423,7 +424,7 @@
             <section id="settings-panel-updates" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-updates" hidden></section>
             <section id="settings-panel-network" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-network" hidden></section>
         </div>
-    </dialog>
+    </section>
 
     <!-- Add a Meter Host (renderer/modules/paired-hosts.js; this computer's own window only) -->
     <dialog id="add-host-dialog" class="app-settings-dialog add-host-dialog" aria-labelledby="add-host-title">

@@ -2274,39 +2274,57 @@
     gap: 16px;
 }
 
-/* App Settings dialog (index.html #app-settings-dialog, renderer/modules/settings.js) */
-.app-settings-dialog {
-    background: var(--card-bg, #1a1a1a);
-    border: 1px solid var(--border-color);
-    border-radius: 12px;
-    padding: 0;
-    width: min(720px, 92vw);
-    max-width: 720px;
-    max-height: 85vh;
-    overflow: hidden;
+/* Settings: a page over the main area (index.html #app-settings-dialog,
+   renderer/modules/settings.js). openSettings() sets `top` to the title bar's bottom. */
+.app-settings-page {
+    position: fixed;
+    top: 60px;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 50;
+    display: grid;
+    grid-template-columns: 200px minmax(0, 1fr);
+    background: var(--bg-primary, var(--card-bg, #1a1a1a));
     color: var(--text-primary);
-    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
 }
 
-.app-settings-dialog[open] {
+.app-settings-page[hidden] {
+    display: none;
+}
+
+.app-settings-side {
     display: flex;
     flex-direction: column;
+    gap: 4px;
+    padding: 14px 10px;
+    border-right: 1px solid var(--border-color);
+    overflow-y: auto;
 }
 
-.app-settings-dialog::backdrop {
-    background: rgba(0, 0, 0, 0.55);
+.app-settings-back {
+    align-self: flex-start;
+    padding: 6px 10px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm, 0.875rem);
+    cursor: pointer;
 }
 
-.app-settings-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 14px 20px 12px;
-    border-bottom: 1px solid var(--border-color);
+.app-settings-back:hover {
+    color: var(--text-primary);
+    background: var(--bg-hover);
 }
 
-.app-settings-header h2 {
-    margin: 0;
+.app-settings-back:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: -2px;
+}
+
+.app-settings-side h2 {
+    margin: 10px 10px 8px;
     font-size: 16px;
     font-weight: 600;
     color: var(--text-primary);
@@ -2314,24 +2332,21 @@
 
 .settings-tabs {
     display: flex;
+    flex-direction: column;
     gap: 2px;
-    padding: 0 12px;
-    border-bottom: 1px solid var(--border-color);
-    overflow-x: auto;
-    flex-shrink: 0;
 }
 
 .settings-tab {
-    padding: 10px 16px;
+    padding: 8px 10px;
     border: none;
-    border-bottom: 3px solid transparent;
+    border-radius: 6px;
     background: transparent;
     color: var(--text-secondary);
     font-size: var(--font-size-sm, 0.875rem);
     font-weight: var(--font-weight-medium, 500);
+    text-align: left;
     cursor: pointer;
     white-space: nowrap;
-    transition: all var(--transition-fast, 0.15s ease);
 }
 
 .settings-tab:hover {
@@ -2340,8 +2355,7 @@
 }
 
 .settings-tab.active {
-    color: var(--color-primary);
-    border-bottom-color: var(--color-primary);
+    color: var(--text-primary);
     background: var(--color-primary-light);
 }
 
@@ -2351,11 +2365,119 @@
 }
 
 .app-settings-body {
-    padding: 16px 20px 20px;
+    padding: 20px 28px 32px;
     overflow-y: auto;
     min-height: 0;
-    flex: 1;
 }
+
+.app-settings-body .settings-panel {
+    max-width: 720px;
+}
+
+/* One group of settings: a titled box with a line of help at most. */
+.settings-group {
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    background: var(--card-bg);
+    padding: 14px 16px;
+    margin-bottom: 14px;
+}
+
+.settings-group-title {
+    margin: 0 0 8px;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.settings-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
+}
+
+.settings-row-center {
+    align-items: center;
+}
+
+.settings-row-center .settings-group-title,
+.settings-row-center .settings-help {
+    margin: 0;
+}
+
+.settings-row-grow {
+    flex: 1;
+    min-width: 0;
+}
+
+.settings-row-port {
+    width: 110px;
+}
+
+.settings-more {
+    margin-top: 6px;
+}
+
+.settings-more > summary {
+    display: inline-block;
+    padding: 4px 0;
+    color: var(--color-primary);
+    font-size: 0.8125rem;
+    cursor: pointer;
+    list-style: none;
+}
+
+.settings-more > summary::-webkit-details-marker {
+    display: none;
+}
+
+.settings-more > summary:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+}
+
+.settings-more[open] > summary {
+    margin-bottom: 6px;
+}
+
+.settings-switches {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 20px;
+}
+
+.settings-switches > .settings-switch:first-child {
+    grid-column: 1 / -1;
+}
+
+.app-settings-page .btn-small {
+    min-height: 30px;
+    height: 30px;
+    padding: 2px 12px;
+}
+
+.app-settings-page .network-inline {
+    align-items: center;
+}
+
+.settings-row > .sv-props-field {
+    margin-bottom: 0;
+}
+
+.settings-group > :last-child,
+.settings-group .sv-props-field:last-child {
+    margin-bottom: 0;
+}
+
+.network-pairing .network-pairing-qr {
+    margin: 0;
+}
+
+.settings-link {
+    padding-left: 0;
+    color: var(--color-primary);
+}
+
 
 .settings-panel[hidden] {
     display: none !important;
@@ -2443,7 +2565,8 @@
 }
 
 .network-pairing-qr {
-    width: 220px;
+    width: 132px;
+    flex-shrink: 0;
     max-width: 100%;
     margin: 6px 0 8px;
     border: 1px solid var(--border-medium);

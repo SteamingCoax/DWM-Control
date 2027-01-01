@@ -409,7 +409,7 @@ describe('Settings › Network › Other Meter Hosts', () => {
 
   it('is drawn with no inline script, and sends pairing to the dialog', () => {
     const html = ctl._renderPairedHosts();
-    assert.match(html, /id="paired-host-open-add"[^>]*>Add a Meter Host…</);
+    assert.match(html, /id="paired-host-open-add"[^>]*>Add a Meter Host</);
     assert.doesNotMatch(html, /type="password"/, 'no password is typed in Settings any more');
     assert.doesNotMatch(html, /<script|\son[a-z]+=/i);
   });

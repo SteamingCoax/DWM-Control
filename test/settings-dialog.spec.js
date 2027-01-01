@@ -43,14 +43,16 @@ describe('index.html settings markup', () => {
     assert.equal(/theme-select-wrap/.test(html), false);
   });
 
-  it('has a labelled dialog with a close button', () => {
-    const dlg = findById(html, 'app-settings-dialog');
-    assert.ok(dlg, '#app-settings-dialog exists');
-    assert.equal(dlg.tag.toLowerCase(), 'dialog');
-    assert.ok(findById(html, dlg.attrs['aria-labelledby']), 'aria-labelledby resolves');
+  it('is a labelled page, hidden until it is opened, with a way back', () => {
+    const page = findById(html, 'app-settings-dialog');
+    assert.ok(page, '#app-settings-dialog exists');
+    assert.equal(page.tag.toLowerCase(), 'section', 'a page over the main area, not a pop-up');
+    assert.notEqual(page.attrs.hidden, undefined);
+    assert.ok(findById(html, page.attrs['aria-labelledby']), 'aria-labelledby resolves');
     const close = findById(html, 'app-settings-close');
     assert.ok(close);
-    assert.ok(close.attrs['aria-label']);
+    assert.equal(close.tag.toLowerCase(), 'button');
+    assert.match(html, /id="app-settings-close"[^>]*>← Back</);
   });
 
   it('has a tablist of five tabs wired to five tabpanels, exactly one selected', () => {
@@ -125,7 +127,7 @@ describe('_renderSettingsPanel', () => {
     assert.equal(box.attrs.checked, undefined);
     assert.ok(labelFors(out).includes('general-demo-mode'));
     assert.match(out, /Demo mode \(two simulated meters\)/);
-    assert.match(out, /Shows a steady meter and a voice-like meter without hardware\. Off by default\./);
+    assert.match(out, /A steady meter and a voice-like meter, without hardware\./);
     const help = findById(out, box.attrs['aria-describedby']);
     assert.ok(help, 'aria-describedby resolves to the help text');
     const on = makeControlStub({ config: { demoMode: true } })._renderSettingsPanel('general');
@@ -171,12 +173,15 @@ function buildDialogDom() {
     els[p.id] = p;
     return p;
   });
-  const dialog = makeElement('dialog');
-  dialog.open = false;
+  // The Settings page: shown and hidden by its `hidden` property. `calls` records each change.
+  const dialog = makeElement('section');
   dialog.calls = [];
   dialog.handlers = {};
-  dialog.showModal = function() { this.calls.push('showModal'); this.open = true; };
-  dialog.close = function() { this.calls.push('close'); this.open = false; };
+  let shut = true;
+  Object.defineProperty(dialog, 'hidden', {
+    get: () => shut,
+    set: (value) => { if (Boolean(value) !== shut) dialog.calls.push(value ? 'hide' : 'show'); shut = Boolean(value); },
+  });
   dialog.addEventListener = (type, fn) => { dialog.handlers[type] = fn; };
   els['app-settings-dialog'] = dialog;
   const d = globalThis.document;
@@ -218,21 +223,22 @@ describe('activateSettingsTab', () => {
 });
 
 describe('openSettings / closeSettings', () => {
-  it('opens modally on the requested tab and focuses it', () => {
+  it('opens on the requested section and focuses it', () => {
     const { dialog, buttons, focusLog } = buildDialogDom();
     const ctl = makeControlStub();
     ctl.openSettings('control');
-    assert.deepEqual(dialog.calls, ['showModal']);
+    assert.deepEqual(dialog.calls, ['show']);
+    assert.equal(dialog.hidden, false);
     assert.equal(buttons[1].getAttribute('aria-selected'), 'true');
     assert.deepEqual(focusLog, ['control']);
   });
 
-  it('does not call showModal again when already open', () => {
+  it('stays open when another section is asked for', () => {
     const { dialog } = buildDialogDom();
     const ctl = makeControlStub();
     ctl.openSettings('general');
     ctl.openSettings('updates');
-    assert.deepEqual(dialog.calls, ['showModal']);
+    assert.deepEqual(dialog.calls, ['show']);
   });
 
   it('reopens on the last used tab by default', () => {
@@ -253,8 +259,10 @@ describe('openSettings / closeSettings', () => {
     const ctl = makeControlStub();
     ctl.openSettings('general');
     ctl.closeSettings();
-    assert.deepEqual(dialog.calls, ['showModal', 'close']);
+    assert.deepEqual(dialog.calls, ['show', 'hide']);
     assert.equal(restored, 1);
+    ctl.closeSettings();
+    assert.equal(restored, 1, 'closing what is already closed moves no focus');
   });
 
   it('tolerates a missing dialog', () => {
@@ -438,7 +446,9 @@ describe('setupSettingsDialog', () => {
     const list = inputWithHandlers('div');
     els['settings-button'] = gear;
     els['app-settings-close'] = close;
-    globalThis.document.querySelector = (sel) => (sel === '.settings-tabs' ? list : null);
+    const bar = inputWithHandlers('nav');
+    const main = makeElement('main');
+    globalThis.document.querySelector = (sel) => ({ '.settings-tabs': list, '.tab-navigation': bar, '.main-content': main }[sel] || null);
     const menu = {};
     globalThis.window.electronAPI = { onMenuAction: (ch, fn) => { menu[ch] = fn; } };
     let pushed = 0;
@@ -456,15 +466,28 @@ describe('setupSettingsDialog', () => {
     menu['menu-add-swr-card']();
     assert.equal(added, 1);
     menu['menu-settings-open']();
-    assert.deepEqual(dialog.calls, ['showModal']);
+    assert.deepEqual(dialog.calls, ['show']);
+    assert.equal(main.inert, true, 'the page under it takes no clicks or keys');
     close.handlers.click();
-    assert.deepEqual(dialog.calls, ['showModal', 'close']);
+    assert.deepEqual(dialog.calls, ['show', 'hide']);
+    assert.equal(main.inert, false);
     gear.handlers.click();
-    assert.deepEqual(dialog.calls, ['showModal', 'close', 'showModal']);
+    assert.deepEqual(dialog.calls, ['show', 'hide', 'show']);
+    gear.handlers.click();
+    assert.deepEqual(dialog.calls, ['show', 'hide', 'show', 'hide'], 'the gear closes it again');
+    gear.handlers.click();
     let prevented = false;
-    dialog.handlers.cancel({ preventDefault() { prevented = true; } });
+    dialog.handlers.keydown({ key: 'a', preventDefault() { prevented = true; } });
+    assert.equal(dialog.hidden, false, 'only Escape closes it');
+    dialog.handlers.keydown({ key: 'Escape', preventDefault() { prevented = true; } });
     assert.ok(prevented, 'Escape handled by closeSettings');
-    assert.equal(dialog.calls.at(-1), 'close');
+    assert.equal(dialog.calls.at(-1), 'hide');
+    // Choosing one of the app's tabs leaves Settings; a click elsewhere on the bar does not.
+    menu['menu-settings-open']();
+    bar.handlers.click({ target: { closest: () => null } });
+    assert.equal(dialog.hidden, false);
+    bar.handlers.click({ target: { closest: (sel) => (sel === '.tab-button' ? {} : null) } });
+    assert.equal(dialog.hidden, true);
     assert.equal(typeof list.handlers.keydown, 'function');
     assert.equal(typeof list.handlers.click, 'function');
   });

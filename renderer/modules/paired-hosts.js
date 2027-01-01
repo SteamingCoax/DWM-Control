@@ -227,13 +227,13 @@
 
     P._renderPairedHosts = function() {
         if (!this._pairedAvailable()) return '';
-        return `<div class="sv-props-section" id="paired-hosts">
-                        <div class="sv-props-title">Other Meter Hosts</div>
-                        <p class="settings-help" id="paired-hosts-help">Show the meters of another computer running DWM Control on this window's Control tab, grouped by Meter Host and by the Site you place each one in. On that computer, open Settings › Network, turn on network access and copy its pairing code. Its own remote-control switches decide what this computer may change there. A Site is shared with the Meter Hosts it names where their “Change sites” switch is on, so phones paired with them see the same Site: its name and its Meter Hosts' names and addresses, never a password.</p>
-                        <ul class="paired-hosts-list" id="paired-hosts-list" aria-label="Paired Meter Hosts"></ul>
-                        <div class="sv-props-field">
-                            <button type="button" class="btn btn-secondary btn-small" id="paired-host-open-add">Add a Meter Host…</button>
+        return `<div class="settings-group" id="paired-hosts">
+                        <div class="settings-row settings-row-center">
+                            <div class="settings-group-title settings-row-grow">Other Meter Hosts</div>
+                            <button type="button" class="btn btn-secondary btn-small" id="paired-host-open-add">Add a Meter Host</button>
                         </div>
+                        <p class="settings-help" id="paired-hosts-help">Computers whose meters show on this window's Control tab. What this computer may change there is set on that computer.</p>
+                        <ul class="paired-hosts-list" id="paired-hosts-list" aria-label="Paired Meter Hosts"></ul>
                         <p class="settings-help" id="paired-hosts-status" role="status" aria-live="polite"></p>
                     </div>`;
     };
