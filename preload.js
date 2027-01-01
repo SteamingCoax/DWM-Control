@@ -126,6 +126,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   pairedHostsSubscribe: (opts) => ipcRenderer.invoke('paired-hosts-subscribe', opts),
   pairedHostsSites: () => ipcRenderer.invoke('paired-hosts-sites', {}),
   pairedHostSetSite: (id, site) => ipcRenderer.invoke('paired-host-set-site', { id, site }),
+  pairedHostsRemoveSite: (id) => ipcRenderer.invoke('paired-hosts-remove-site', { id }),
   pairedHostsRenameSite: (id, name) => ipcRenderer.invoke('paired-hosts-rename-site', { id, name }),
   onPairedHostsEvent: (callback) => {
     const listener = (_event, payload) => callback(payload);

@@ -818,6 +818,7 @@ app.on('before-quit', () => {
   if (core) core.siteView.closeAllLogs();
   if (network) network.dispose().catch(() => {});
   if (hostLinks) hostLinks.stop();
+  if (siteExchange) siteExchange.stop();
   if (core) core.firmware.cleanup();
 });
 
@@ -833,12 +834,14 @@ function startNetworkAccess() {
     defaultPort: NETWORK_DEFAULT_PORT,
     log: (message) => console.log(message),
   });
-  network.init().catch((error) => console.error('Network access failed to start:', error));
+  network.init().then(settleSites).catch((error) => console.error('Network access failed to start:', error));
 }
 
 ipcMain.handle('network-get-state', async () => (network ? network.getState() : null));
-ipcMain.handle('network-update', async (_event, patch) => (network ? network.update(patch || {}) : null));
-ipcMain.handle('network-set-password', async (_event, password) => (network ? network.setPassword(password) : null));
+// Either can make this computer a Meter Host, or stop it being one: its Sites follow.
+const thenSettleSites = async (work) => { const answer = await work; settleSites(); return answer; };
+ipcMain.handle('network-update', async (_event, patch) => (network ? thenSettleSites(network.update(patch || {})) : null));
+ipcMain.handle('network-set-password', async (_event, password) => (network ? thenSettleSites(network.setPassword(password)) : null));
 ipcMain.handle('network-sign-out-all', async () => (network ? network.signOutAll() : null));
 
 // ─── Paired Meter Hosts (docs/adr/0006) ───────────────────────────────────
@@ -898,6 +901,20 @@ function getHostLinks() {
     const { HostLinks } = require('./lib/core/host-links');
     hostLinks = new HostLinks({ paired: getPairedHosts() });
     hostLinks.on('event', (payload) => sendToWindow('paired-hosts-event', payload));
+    // The Sites they keep, and when one can be written to or is gone (lib/core/site-exchange.js).
+    hostLinks.on('sites', (said) => getSiteExchange().hear(said.host, said.sites));
+    const writable = new Map(); // Meter Host id -> whether it could be handed a Site when last seen
+    hostLinks.on('event', (payload) => {
+      const exchange = getSiteExchange();
+      if (payload.type === 'hosts') exchange.lostExcept(payload.hosts.map((host) => host.id));
+      if (payload.type !== 'host' || !payload.host) return;
+      const { id, state, permissions } = payload.host;
+      const can = state === 'connected' && Boolean(permissions && permissions.sites);
+      if (state !== 'connected') exchange.lost(id);
+      // Only when it becomes writable: a Meter Host says many things that change nothing here.
+      if (can && !writable.get(id)) settleSites();
+      writable.set(id, can);
+    });
     hostLinks.start();
   }
   return hostLinks;
@@ -924,14 +941,12 @@ ipcMain.handle('paired-host-add', pairedHostsAnswer(async (hosts, { code, passwo
 }));
 ipcMain.handle('paired-host-set-password', pairedHostsAnswer(async (hosts, { id, password }) => pairedHostsChanged(await hosts.setPassword(id, password), id)));
 ipcMain.handle('paired-host-rename', pairedHostsAnswer((hosts, { id, name }) => pairedHostsChanged(hosts.rename(id, name))));
-ipcMain.handle('paired-host-forget', pairedHostsAnswer((hosts, { id }) => {
-  const answer = hosts.forget(id);
-  if (answer && answer.success && typeof id === 'string') getLocalSites().place({ k: id }, null); // it leaves its Site too
-  return pairedHostsChanged(answer);
-}));
+// Forgetting is about this computer only: a Site that names the Meter Host still does,
+// for everyone it is shared with, and shows it here as not paired.
+ipcMain.handle('paired-host-forget', pairedHostsAnswer((hosts, { id }) => pairedHostsChanged(hosts.forget(id))));
 
 // The Sites this window groups Meter Hosts into (lib/core/local-sites.js): a local file,
-// for this window only.
+// kept in step with the Meter Hosts the Sites name.
 let localSites = null;
 function getLocalSites() {
   if (!localSites) {
@@ -939,6 +954,45 @@ function getLocalSites() {
     localSites = new LocalSites({ userDataDir: app.getPath('userData') });
   }
   return localSites;
+}
+
+// Keeps those Sites in step with the Meter Hosts they name: the paired ones, and this
+// computer's own record for phones while it is a Meter Host (docs/adr/0005).
+let siteExchange = null;
+function getSiteExchange() {
+  if (!siteExchange) {
+    const { SiteExchange } = require('./lib/core/site-exchange');
+    siteExchange = new SiteExchange({
+      local: getLocalSites(),
+      peers: () => (hostLinks ? hostLinks.sitePeers() : []),
+      self: () => {
+        const own = thisMeterHost();
+        if (!own) return null;
+        // What a phone put there is checked like anything another Meter Host says.
+        const { sites: checked } = require('./lib/core/host-data');
+        return {
+          id: own.k,
+          list: () => checked(getCore().keptSites()),
+          send: async (entry) => {
+            const answer = getCore().keepSite(entry);
+            const [site] = checked([answer.site]);
+            return answer.success ? { success: true } : { success: false, ...(site ? { site } : {}) };
+          },
+        };
+      },
+    });
+    siteExchange.on('changed', () => sendToWindow('paired-hosts-event', { type: 'sites', ...sitesAnswer({ success: true }) }));
+    getCore().onSitesChanged = settleSites; // a phone changed a Site kept on this computer
+  }
+  return siteExchange;
+}
+
+function settleSites() {
+  try {
+    getSiteExchange().settle().catch((error) => console.error('Sites:', error && error.message));
+  } catch (error) {
+    console.error('Sites:', error && error.message);
+  }
 }
 
 // This computer as a Meter Host, as its own pairing code describes it; null while it is
@@ -956,12 +1010,14 @@ function thisMeterHost() {
   }
 }
 
-// One of the Meter Hosts this window knows, as a Site names it: this computer or a paired one.
+// One of the Meter Hosts this window knows, as a Site names it: this computer, a paired
+// one, or one that a Site already names (so that it can be taken out again).
 function meterHostFor(hosts, id) {
   const own = thisMeterHost();
   if (own && own.k === id) return own;
   const paired = typeof id === 'string' ? hosts.get(id) : null;
-  return paired ? { k: paired.keyPin, p: paired.port, a: paired.addresses, n: paired.name } : null;
+  if (paired) return { k: paired.keyPin, p: paired.port, a: paired.addresses, n: paired.name };
+  return getLocalSites().list().flatMap((site) => site.hosts).find((host) => host.k === id) || null;
 }
 
 const sitesAnswer = (answer) => {
@@ -973,9 +1029,20 @@ ipcMain.handle('paired-host-set-site', pairedHostsAnswer((hosts, { id, site }) =
   const host = meterHostFor(hosts, id);
   if (!host) return { success: false, code: 'NO_HOST', error: 'That Meter Host is not paired.' };
   const target = site && typeof site === 'object' ? (typeof site.id === 'string' ? { id: site.id } : { name: site.name }) : null;
-  return sitesAnswer(getLocalSites().place(host, target));
+  const answer = sitesAnswer(getLocalSites().place(host, target));
+  settleSites();
+  return answer;
 }));
-ipcMain.handle('paired-hosts-rename-site', pairedHostsAnswer((_hosts, { id, name }) => sitesAnswer(getLocalSites().rename(id, name))));
+ipcMain.handle('paired-hosts-rename-site', pairedHostsAnswer((_hosts, { id, name }) => {
+  const answer = sitesAnswer(getLocalSites().rename(id, name));
+  settleSites();
+  return answer;
+}));
+ipcMain.handle('paired-hosts-remove-site', pairedHostsAnswer((_hosts, { id }) => {
+  const answer = sitesAnswer(getLocalSites().remove(id));
+  settleSites();
+  return answer;
+}));
 // What the paired Meter Hosts last said, for a window that starts watching. Changes
 // follow as 'paired-hosts-event' messages.
 ipcMain.handle('paired-hosts-subscribe', pairedHostsAnswer((hosts, { historyMs }) => (
