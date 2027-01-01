@@ -10,7 +10,7 @@ The phone app groups Meter Hosts into Sites and compares Meters across them. The
 
 - **The name is Site, as on the phone.** The tab that was called "Site View" is a drawing editor and becomes "Schematic", so that Site means one thing in every app.
 - **Sites live in the Control tab,** grouped by Site and then by Meter Host. A Meter that belongs to another Meter Host is marked so that this is obvious at a glance.
-- **This computer is one of the Meter Hosts in a Site when it is set to be a Meter Host,** whether or not a Meter is plugged in. Otherwise it only shows other Meter Hosts.
+- **This computer is one of the Meter Hosts in a Site when it is set to be a Meter Host,** whether or not a Meter is plugged in. Otherwise it only shows other Meter Hosts. It is set to be one while network access is on and encrypted (Settings › Network): that is when it has a pairing code, and so a key and addresses a Site can name. There is no separate switch. With network access off, Meters plugged into it are still shown, under "This computer", but it cannot be placed in a Site.
 - **A Remote device of this computer sees only this computer's own Meters.** What this computer has paired with is never passed on.
 - **The first version views Meters, changes their settings and compares them.** Firmware update and raw commands on another Meter Host follow, until another Site can be controlled in full, on the phone as well.
 - **Sites are kept in a file on this computer,** in the shape the phone uses. A Meter Host also keeps Sites for whoever is paired with it (0005); the desktop app is one more reader of that record, and takes it up in a later step.
