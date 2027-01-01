@@ -202,6 +202,14 @@ describe('Meters of another Meter Host in the window', () => {
     assert.deepEqual(main.calls, [['rename', remoteKey(), 'new_name']]);
   });
 
+  it('can be compared with a meter of this computer in an SWR card, and say where they are in its lists', async () => {
+    main.hosts = [{ ...link(HOST, { name: 'To<wer' }), meters: [view(HOST, 'port:a')], history: {} }];
+    await ctl.setupPairedHosts();
+    const options = ctl._swrMeterOptions(remoteKey(), LOCAL);
+    assert.match(options, new RegExp(`<option value="host:${HOST}\\|port:a" selected>DWM V2  ·  remote, on To&lt;wer</option>`));
+    assert.match(options, /DWM V2  ·  cu\.usbmodemLOCAL1  \(in use\)/);
+  });
+
   it('cannot be sent raw commands or a firmware update from here', async () => {
     main.hosts = [{ ...link(HOST), meters: [view(HOST, 'port:a')], history: {} }];
     await ctl.setupPairedHosts();

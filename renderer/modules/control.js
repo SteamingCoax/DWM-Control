@@ -932,9 +932,10 @@ ${remoteName ? '' : `      <button id="meter-${sid}-fw-btn" class="btn btn-secon
         for (const [key, rec] of this.meterRegistry.entries()) {
             // Build a descriptive label: name + short port path
             const name      = rec.friendlyName || 'DWM V2';
-            const portShort = rec.portPath
-                ? rec.portPath.replace(/^\/dev\//, '')
-                : null;
+            // Where the meter is: its port here, or the Meter Host that has it.
+            const portShort = rec.remoteHost
+                ? `remote, on ${this._pairedHostName?.(rec.remoteHost) || 'another Meter Host'}`
+                : (rec.portPath ? rec.portPath.replace(/^\/dev\//, '') : null);
             const inUse = (key === disabledKey && key !== selectedKey);
             const label = (portShort ? `${name}  ·  ${portShort}` : name) + (inUse ? '  (in use)' : '');
             const sel  = key === selectedKey ? ' selected' : '';
