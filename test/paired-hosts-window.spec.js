@@ -48,6 +48,9 @@ beforeEach(() => {
     pairedHostAdd: heard('add', () => ({ success: true, host: { id: HOST, name: 'Tower' } })),
     pairedHostSetPassword: heard('password', () => ({ success: true })),
     pairedHostForget: heard('forget', () => ({ success: true })),
+    pairedHostsSites: async () => ({ success: true, sites: main.sites || [], self: main.self || null }),
+    pairedHostSetSite: heard('set-site', () => ({ success: true, sites: main.sites || [], self: main.self || null })),
+    pairedHostsRenameSite: heard('rename-site', () => ({ success: true, sites: main.sites || [], self: main.self || null })),
     meterRename: heard('rename', () => ({ success: true, name: 'new_name' })),
     meterEnterDfu: heard('dfu', () => ({ success: true })),
     openSerialPort: heard('open', () => ({ success: true })),
@@ -97,6 +100,10 @@ describe('Meters of another Meter Host in the window', () => {
     assert.match(card, /class="meter-card meter-card-remote"/);
     assert.match(card, /aria-label="Meter DWM V2, remote, on Tower"/);
     assert.match(card, /class="meter-remote-badge"[^>]*>Remote · Tower</);
+    record.friendlyName = 'tower fwd';
+    assert.equal(ctl._meterCardLabel(record), 'Meter tower fwd, remote, on Tower', 'and still says so once its name is read');
+    assert.equal(ctl._meterCardLabel(ctl.meterRegistry.get(LOCAL)), 'Meter DWM V2');
+    record.friendlyName = 'DWM V2';
     assert.doesNotMatch(card, /check-updates/, 'firmware is updated where the meter is');
     const own = ctl.renderMeterCard(ctl.meterRegistry.get(LOCAL));
     assert.doesNotMatch(own, /meter-card-remote|meter-remote-badge|, remote,/);
@@ -291,5 +298,101 @@ describe('Settings › Network › Other Meter Hosts', () => {
     main.saved = [];
     await ctl._refreshPairedHosts();
     assert.match(el('paired-hosts-list').innerHTML, /None yet/);
+  });
+});
+
+describe('the Control tab grouped by Site and Meter Host', () => {
+  const site = (name, ...pins) => ({ id: `${name}-ID`, name, rev: 1, at: 1, hosts: pins.map((k) => ({ k, p: 1, a: ['x'], n: 'n' })), others: [], items: [] });
+  const SELF = 'S'.repeat(43);
+  const shape = () => ctl._boardSequence(ctl._boardSections(), ctl.config.boardCardOrder)
+    .map((entry) => (entry.section ? `${entry.section.kind === 'site' ? '#' : '-'} ${entry.section.title}${entry.section.detail ? ` (${entry.section.detail})` : ''}` : entry.token.replace(/host:[^|]*\|/, 'remote|')));
+
+  it('is the board as it always was with nothing paired and no Site', async () => {
+    await ctl.setupPairedHosts();
+    assert.equal(ctl._boardSections(), null);
+  });
+
+  it('puts each Meter under its Meter Host, and each Meter Host under its Site', async () => {
+    main.hosts = [
+      { ...link(HOST), meters: [view(HOST, 'port:a'), view(HOST, 'port:b')], history: {} },
+      { ...link(OTHER, { name: 'Barn', state: 'unreachable', error: 'The Meter Host does not answer.' }), meters: [], history: {} },
+    ];
+    main.sites = [site('Hilltop', HOST)];
+    await ctl.setupPairedHosts();
+    ctl.config.boardCardOrder = [`meter:${remoteKey('port:b')}`, `meter:${LOCAL}`, 'swr:1', `meter:${remoteKey('port:a')}`, 'meter:gone'];
+    assert.deepEqual(shape(), [
+      '# Hilltop', '- Tower (2 meters)', 'meter:remote|port:b', 'meter:remote|port:a',
+      '# Not in a site', '- This computer (1 meter)', `meter:${LOCAL}`, '- Barn (The Meter Host does not answer.)',
+      '# Comparisons', 'swr:1',
+    ]);
+    const tower = ctl._boardSections().find((s) => s.title === 'Tower');
+    assert.equal(tower.remote, true);
+    assert.match(ctl._boardSectionHtml(tower), /class="board-section board-section-host board-section-remote"[^>]*role="heading"/);
+    assert.match(ctl._boardSectionHtml(tower), /meter-remote-badge">Remote</);
+    assert.doesNotMatch(ctl._boardSectionHtml(ctl._boardSections().find((s) => s.title === 'This computer')), /Remote/);
+  });
+
+  it('shows this computer as a Meter Host when it is set to be one, with or without meters', async () => {
+    main.hosts = [{ ...link(HOST), meters: [], history: {} }];
+    main.self = { id: SELF, name: 'Shack-Mac' };
+    main.sites = [site('Home', SELF, HOST)];
+    await ctl.setupPairedHosts();
+    ctl._hostSyncMeters([]); // no meters on this computer
+    assert.deepEqual(shape(), ['# Home', '- This computer (Meter Host · 0 meters)', '- Tower (0 meters)']);
+
+    // Not set to be one, and no meters: it is not listed.
+    main.self = null;
+    main.sites = [];
+    await ctl._pairedLoadSites();
+    assert.deepEqual(shape(), ['- Tower (0 meters)']);
+  });
+
+  it('draws names as text, and leaves out a Site with no Meter Host this window knows', async () => {
+    main.hosts = [{ ...link(HOST, { name: '<b>T</b>' }), meters: [], history: {} }];
+    main.sites = [site('<i>S</i>', HOST), site('Elsewhere', 'Q'.repeat(43))];
+    await ctl.setupPairedHosts();
+    const sections = ctl._boardSections();
+    assert.deepEqual(sections.map((s) => s.title), ['<i>S</i>', '<b>T</b>', 'Not in a site', 'This computer']);
+    const html = sections.map((s) => ctl._boardSectionHtml(s)).join('');
+    assert.doesNotMatch(html, /<b>|<i>/);
+    assert.match(html, /&lt;i&gt;S&lt;\/i&gt;/);
+  });
+});
+
+describe('Settings › Network: placing a Meter Host in a Site', () => {
+  let list;
+  beforeEach(async () => {
+    list = makeElement('paired-hosts-list');
+    const status = makeElement('paired-hosts-status');
+    document.getElementById = (id) => ({ 'paired-hosts-list': list, 'paired-hosts-status': status, 'paired-hosts': list }[id] || null);
+    main.saved = [{ id: HOST, name: 'Tower', password: 'kept' }];
+    main.self = { id: 'S'.repeat(43), name: 'Shack-Mac' };
+    main.sites = [{ id: 'SITE-1', name: 'Hill<top>', rev: 1, at: 1, hosts: [{ k: HOST, p: 1, a: ['x'], n: 'Tower' }], others: [], items: [] }];
+    await ctl.setupPairedHosts();
+    await ctl._refreshPairedHosts();
+  });
+  const row = (id) => ({ getAttribute: () => id, querySelector: () => ({ value: 'Barn site' }) });
+
+  it('offers each Meter Host, and this computer, a Site', () => {
+    const html = list.innerHTML;
+    assert.match(html, /This computer/);
+    assert.match(html, /A Meter Host named Shack-Mac/);
+    assert.equal(html.match(/data-paired-site /g).length, 2);
+    assert.match(html, /<option value="SITE-1" selected>Hill&lt;top&gt;<\/option>/);
+    assert.match(html, /New site…/);
+    assert.match(html, /data-paired-site-rename maxlength="48" value="Hill&lt;top&gt;"/);
+  });
+
+  it('sends the choice: an existing Site, none, or a new one by name', async () => {
+    const select = (value) => ({ target: { closest: (sel) => (sel === '[data-paired-site]' ? { value, closest: () => row(HOST) } : null) } });
+    ctl._pairedListChange(select('SITE-1'));
+    ctl._pairedListChange(select(''));
+    ctl._pairedListChange(select('+new'));
+    assert.equal(ctl._pairedNamingSiteFor, HOST);
+    assert.match(list.innerHTML, /data-paired-site-name/);
+    const button = { getAttribute: () => 'new-site', closest: (sel) => (sel === '[data-paired-host]' ? row(HOST) : null) };
+    await ctl._pairedListClick({ target: { closest: () => button } });
+    assert.deepEqual(main.calls, [['set-site', HOST, { id: 'SITE-1' }], ['set-site', HOST, null], ['set-site', HOST, { name: 'Barn site' }]]);
+    assert.equal(ctl._pairedNamingSiteFor, null);
   });
 });

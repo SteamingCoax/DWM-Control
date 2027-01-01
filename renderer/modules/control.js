@@ -475,8 +475,32 @@
           if (!swrCardMap.has(el.dataset.swrId)) el.remove();
         });
 
+        // With other Meter Hosts paired, or Sites made, the cards are grouped under headings
+        // (renderer/modules/paired-hosts.js). Otherwise the board is as it always was.
+        const sections = typeof this._boardSections === 'function' ? this._boardSections() : null;
+        const sequence = sections ? this._boardSequence(sections, boardOrder) : boardOrder.map(token => ({ token }));
+        const headings = new Set(sequence.filter(entry => entry.section).map(entry => entry.section.id));
+        board.querySelectorAll('.board-section').forEach(el => {
+          if (!headings.has(el.dataset.sectionId)) el.remove();
+        });
+
         // Build/refresh cards in configured mixed order.
-        boardOrder.forEach((token, index) => {
+        sequence.forEach(({ token, section }, index) => {
+          if (section) {
+            const html = this._boardSectionHtml(section);
+            let headEl = [...board.querySelectorAll('.board-section')].find(el => el.dataset.sectionId === section.id);
+            if (!headEl || headEl.dataset.drawn !== html) {
+              const wrapper = document.createElement('div');
+              wrapper.innerHTML = html;
+              const fresh = wrapper.firstElementChild;
+              fresh.dataset.drawn = html;
+              if (headEl) headEl.replaceWith(fresh);
+              headEl = fresh;
+            }
+            board.insertBefore(headEl, board.children[index] || null);
+            return;
+          }
+
           if (token.startsWith('meter:')) {
             const key = token.slice(6);
             const record = this.meterRegistry.get(key);
@@ -567,6 +591,12 @@
         if (emptyEl) emptyEl.style.display = hasContent ? 'none' : '';
     };
 
+    // What a screen reader calls a card. A Meter of another Meter Host says so.
+    DWMControl.prototype._meterCardLabel = function(record) {
+        const name = `Meter ${record.friendlyName || 'DWM V2'}`;
+        return record.remoteHost ? `${name}, remote, on ${this._pairedHostName?.(record.remoteHost) || 'another Meter Host'}` : name;
+    };
+
     DWMControl.prototype.renderMeterCard = function(record) {
         const sid = this.meterSafeId(record.key);
       const meterPrefs = this.config?.meterCards?.[record.key] || {};
@@ -612,7 +642,7 @@
         ];
 
         return `
-<div class="meter-card${remoteName ? ' meter-card-remote' : ''}" data-meter-key="${keyAttr}" id="meter-card-${sid}" draggable="true" role="region" aria-label="Meter ${nameLabel}${remoteName ? `, remote, on ${remoteName}` : ''}">
+<div class="meter-card${remoteName ? ' meter-card-remote' : ''}" data-meter-key="${keyAttr}" id="meter-card-${sid}" draggable="true" role="region" aria-label="${this.escapeHtml(this._meterCardLabel(record))}">
   <div class="meter-card-header">
     <span class="meter-drag-handle" title="Drag to reorder" aria-hidden="true">&#8942;</span>
     <div class="meter-card-identity" role="heading" aria-level="3">

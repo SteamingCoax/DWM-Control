@@ -2982,3 +2982,39 @@
     font-size: 12px;
     color: var(--text-secondary, var(--text-primary));
 }
+
+/* Headings of the Control tab when it is grouped by Site and Meter Host. Each takes a
+   whole row of the board, whatever its layout. */
+.board-section {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    margin: 0;
+}
+
+.board-section-site {
+    padding: 10px 2px 4px;
+    border-bottom: 1px solid var(--border-color, rgba(128, 128, 128, 0.3));
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.board-section-host {
+    padding: 2px 2px 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.board-section-detail {
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--text-secondary, var(--text-primary));
+}
+
+.paired-host-site {
+    margin-top: 4px;
+    font-size: 12px;
+}
