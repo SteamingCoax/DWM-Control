@@ -83,7 +83,7 @@ Module responsibilities:
 - `control-events.js`: DOM event handlers for meter and SWR cards.
 - `firmware.js`: DFU tab (device refresh, hex selection, upload, Windows driver install).
 - `deembed.js`: De-Embed tab.
-- `site-view.js` + `site-view-components.js`: SVG schematic editor (the Schematic tab, called Site View until Sites arrived; the code and file names keep the old name); components export `window.SiteViewComponents`.
+- `site-view.js` + `site-view-components.js`: SVG schematic editor (the Schematic tab, called Site View until Sites arrived; the code and file names keep the old name); components export `window.SiteViewComponents`. A node names one of this computer's own Meters by `props.deviceUid` (the id the Meter reports) and a Meter of another Meter Host only by `props.deviceKey` (its registry key, which carries the key pin), because another computer can report any id; a return-loss node has `fwd…`/`rfl…` versions of both. Every lookup goes through `_svBoundMeter`; do not search `meterRegistry` anywhere else in that file.
 
 Tabs are toggled by `tabSettings` in the `DWMControl` constructor.
 
