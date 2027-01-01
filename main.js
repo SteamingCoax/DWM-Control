@@ -329,7 +329,13 @@ const SHARED_CHANNELS = [
   'sites-list', 'site-put', 'site-remove',
 ];
 for (const channel of SHARED_CHANNELS) {
-  ipcMain.handle(channel, (_event, ...args) => getCore().invoke(channel, localContext, ...args));
+  ipcMain.handle(channel, (_event, ...args) => {
+    // A request that names a Meter of another Meter Host goes to that Meter Host
+    // (lib/core/host-links.js). Only this window's requests are looked at here: a browser
+    // or phone reaches the core directly, and so only this computer's own Meters.
+    if (hostLinks && hostLinks.handles(channel, args[0])) return hostLinks.request(channel, args[0]);
+    return getCore().invoke(channel, localContext, ...args);
+  });
 }
 
 // This method will be called when Electron has finished initialization
@@ -621,6 +627,7 @@ app.whenReady().then(() => {
   buildAppMenu();
   startHostPolling();
   startNetworkAccess();
+  startHostLinks();
   try {
     createWindow();
   } catch (error) {
@@ -810,6 +817,7 @@ ipcMain.handle('sv-log-set-dir', async () => {
 app.on('before-quit', () => {
   if (core) core.siteView.closeAllLogs();
   if (network) network.dispose().catch(() => {});
+  if (hostLinks) hostLinks.stop();
   if (core) core.firmware.cleanup();
 });
 
@@ -882,11 +890,46 @@ function pairedHostsAnswer(work) {
   };
 }
 
+// This computer's connections to them (lib/core/host-links.js): made when there is a
+// paired Meter Host to connect to, so a computer that has none loads none of this.
+let hostLinks = null;
+function getHostLinks() {
+  if (!hostLinks) {
+    const { HostLinks } = require('./lib/core/host-links');
+    hostLinks = new HostLinks({ paired: getPairedHosts() });
+    hostLinks.on('event', (payload) => sendToWindow('paired-hosts-event', payload));
+    hostLinks.start();
+  }
+  return hostLinks;
+}
+
+function startHostLinks() {
+  try {
+    if (getPairedHosts().list().hosts.length) getHostLinks();
+  } catch (error) {
+    console.error('Paired Meter Hosts:', error && error.message);
+  }
+}
+
+// After the list or a password changed: connect, reconnect or let go.
+function pairedHostsChanged(answer, retry = null) {
+  if (answer && answer.success) getHostLinks().sync({ retry });
+  return answer;
+}
+
 ipcMain.handle('paired-hosts-list', pairedHostsAnswer((hosts) => hosts.list()));
-ipcMain.handle('paired-host-add', pairedHostsAnswer((hosts, { code, password }) => hosts.pair(code, password)));
-ipcMain.handle('paired-host-set-password', pairedHostsAnswer((hosts, { id, password }) => hosts.setPassword(id, password)));
-ipcMain.handle('paired-host-rename', pairedHostsAnswer((hosts, { id, name }) => hosts.rename(id, name)));
-ipcMain.handle('paired-host-forget', pairedHostsAnswer((hosts, { id }) => hosts.forget(id)));
+ipcMain.handle('paired-host-add', pairedHostsAnswer(async (hosts, { code, password }) => {
+  const answer = await hosts.pair(code, password);
+  return pairedHostsChanged(answer, answer.success ? answer.host.id : null);
+}));
+ipcMain.handle('paired-host-set-password', pairedHostsAnswer(async (hosts, { id, password }) => pairedHostsChanged(await hosts.setPassword(id, password), id)));
+ipcMain.handle('paired-host-rename', pairedHostsAnswer((hosts, { id, name }) => pairedHostsChanged(hosts.rename(id, name))));
+ipcMain.handle('paired-host-forget', pairedHostsAnswer((hosts, { id }) => pairedHostsChanged(hosts.forget(id))));
+// What the paired Meter Hosts last said, for a window that starts watching. Changes
+// follow as 'paired-hosts-event' messages.
+ipcMain.handle('paired-hosts-subscribe', pairedHostsAnswer((hosts, { historyMs }) => (
+  hosts.list().hosts.length ? getHostLinks().snapshot({ historyMs }) : { success: true, hosts: [] }
+)));
 
 // Helper functions
 function getDfuUtilPath() {
