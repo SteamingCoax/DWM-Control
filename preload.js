@@ -123,6 +123,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   pairedHostSetPassword: (id, password) => ipcRenderer.invoke('paired-host-set-password', { id, password }),
   pairedHostRename: (id, name) => ipcRenderer.invoke('paired-host-rename', { id, name }),
   pairedHostForget: (id) => ipcRenderer.invoke('paired-host-forget', { id }),
+  pairedHostsSubscribe: (opts) => ipcRenderer.invoke('paired-hosts-subscribe', opts),
+  onPairedHostsEvent: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('paired-hosts-event', listener);
+    return () => ipcRenderer.removeListener('paired-hosts-event', listener);
+  },
 
   // Native menu action relay
   onMenuAction: (channel, callback) => {
@@ -146,7 +152,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Remove listeners — restricted to known safe channels
   removeAllListeners: (channel) => {
     const ALLOWED_CHANNELS = [
-      'serial-data', 'meters-event', 'sites-event', 'upload-progress', 'update-available', 'update-not-available',
+      'serial-data', 'meters-event', 'paired-hosts-event', 'sites-event', 'upload-progress', 'update-available', 'update-not-available',
       'update-error', 'update-download-progress', 'update-downloaded',
       'menu-sv-save', 'menu-sv-new-ws', 'menu-sv-workspaces',
       'menu-sv-import-ws', 'menu-sv-export-ws',

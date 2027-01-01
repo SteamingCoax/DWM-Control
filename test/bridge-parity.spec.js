@@ -61,7 +61,7 @@ describe('browser bridge', () => {
     for (const name of preloadMethods) {
       // Changing network settings is deliberately host-only, and so is everything about
       // the Meter Hosts this computer is paired with: a browser must not reach them.
-      if (['networkUpdate', 'networkSetPassword', 'networkSignOutAll'].includes(name) || /^pairedHosts?[A-Z]/.test(name)) {
+      if (['networkUpdate', 'networkSetPassword', 'networkSignOutAll'].includes(name) || /^(on)?[pP]airedHosts?[A-Z]/.test(name)) {
         assert.equal(name in api, false, `${name} must not exist in a browser`);
         continue;
       }
