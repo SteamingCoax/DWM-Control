@@ -348,9 +348,18 @@ describe('Meters of another Meter Host in the window', () => {
   });
 
   it('cannot stand in for a meter in a drawing by giving its id', () => {
+    const record = (key, extra) => [key, { key, apiUid: 'UID1', friendlyName: 'tower_fwd', connectionState: 'connected', state: {}, ...extra }];
+    const remoteKey = `host:${HOST}|usbmodem:R1`;
+    // The other computer's Meter comes first and reports this computer's Meter's id.
+    ctl.meterRegistry = new Map([record(remoteKey, { remoteHost: HOST }), record(LOCAL)]);
+    assert.equal(ctl._svBoundMeter({ deviceUid: 'UID1' })[0], LOCAL);
+    ctl.meterRegistry.delete(LOCAL);
+    assert.equal(ctl._svBoundMeter({ deviceUid: 'UID1' }), null);
+    // Only its key, which carries the Meter Host's key pin, names it.
+    assert.equal(ctl._svBoundMeter({ deviceKey: remoteKey })[0], remoteKey);
+    // And no other code in the drawing looks a Meter up for itself.
     const source = fs.readFileSync(path.join(root, 'renderer/modules/site-view.js'), 'utf8');
-    assert.equal(source.match(/meterRegistry\.(entries|values)\(\)/g).length, 1, 'every lookup goes through ownMeters');
-    assert.match(source, /const ownMeters = \(\) => \[\.\.\.window\.dwm\.meterRegistry\.entries\(\)\]\.filter\(\(\[, record\]\) => !record\.remoteHost\);/);
+    assert.equal(source.match(/\.meterRegistry\b/g).length, 2, 'only _svBoundMeter and _svMeterChoices read the registry');
   });
 
   it('are not there at all in a browser or phone signed in to this computer', async () => {

@@ -15,10 +15,114 @@
 
     const SVG_NS = 'http://www.w3.org/2000/svg';
 
-    // The Meters a drawing can be bound to: this computer's own. A Meter of another Meter
-    // Host (record.remoteHost) is left out, because a drawing names a Meter by the id the
-    // Meter itself reports, and another computer can report any id it likes.
-    const ownMeters = () => [...window.dwm.meterRegistry.entries()].filter(([, record]) => !record.remoteHost);
+    // ─── The Meter a node is bound to ────────────────────────────────────────
+
+    // A node names a Meter in one of two ways, and never mixes them:
+    //  - deviceUid: one of this computer's own Meters, by the id the Meter reports.
+    //  - deviceKey: a Meter of another Meter Host (record.remoteHost), by its key in
+    //    meterRegistry, `host:<key pin>|<its key there>`. Its id is not used, because
+    //    another computer can report any id it likes; the key pin it cannot choose.
+    // A return-loss node has two of each: fwdDeviceUid/fwdDeviceKey and rflDevice….
+    const METER_SLOTS = ['', 'fwd', 'rfl'];
+    const meterProps = (slot) => {
+        const base = slot ? `${slot}Device` : 'device';
+        return { uid: `${base}Uid`, key: `${base}Key`, name: `${base}Name` };
+    };
+
+    const MAX_DEVICE_KEY = 256;
+    const isDeviceKey = (value) => typeof value === 'string' && value.length > 0
+        && value.length <= MAX_DEVICE_KEY && !/[\u0000-\u001f\u007f-\u009f]/.test(value);
+
+    const isRemoteEntry = (key, record) => Boolean(record?.remoteHost) && key.startsWith(`host:${record.remoteHost}|`);
+
+    // How deviceUid is compared with one of this computer's own Meters. A Meter that had
+    // not reported an id when it was picked was saved by its key instead.
+    const BY_UID        = (record, uid) => record.apiUid === uid;
+    const BY_UID_OR_KEY = (record, uid) => (record.apiUid || record.key) === uid;
+    const BY_EITHER     = (record, uid, key) => BY_UID_OR_KEY(record, uid) || key === uid;
+
+    // The registry entry [key, record] a node is bound to, or null. Every lookup of a
+    // drawing's Meter goes through here.
+    DWMControl.prototype._svBoundMeter = function (props, slot = '', matchOwn = BY_UID) {
+        const registry = this.meterRegistry;
+        if (!props || !registry) return null;
+        const names = meterProps(slot);
+        const deviceKey = props[names.key];
+        if (typeof deviceKey === 'string' && deviceKey) {
+            const record = registry.get(deviceKey);
+            return isRemoteEntry(deviceKey, record) ? [deviceKey, record] : null;
+        }
+        const uid = props[names.uid];
+        if (!uid) return null;
+        for (const [key, record] of registry.entries()) {
+            if (!record.remoteHost && matchOwn(record, uid, key)) return [key, record];
+        }
+        return null;
+    };
+
+    // The Meters a node can be bound to. The option value says which kind it is, so the
+    // id a Meter reports can never be read as the key of another Meter Host's Meter.
+    DWMControl.prototype._svMeterChoices = function () {
+        const own = [];
+        const remote = [];
+        for (const [key, record] of this.meterRegistry?.entries() || []) {
+            if (!record.remoteHost) {
+                const uid  = record.apiUid || record.key;
+                const name = record.friendlyName || record.portPath || record.key;
+                own.push({ value: `uid:${uid}`, uid, key: null, name, label: name });
+            } else if (isRemoteEntry(key, record) && isDeviceKey(key)) {
+                const name = record.friendlyName || 'DWM V2';
+                const host = this._pairedHostName?.(record.remoteHost) || 'another Meter Host';
+                remote.push({ value: `key:${key}`, uid: null, key, name, label: `${name}  ·  remote, on ${host}` });
+            }
+        }
+        return [...own, ...remote];
+    };
+
+    DWMControl.prototype._svMeterOptions = function (props, slot, emptyLabel) {
+        const names = meterProps(slot);
+        const bound = props[names.key] ? `key:${props[names.key]}` : props[names.uid] ? `uid:${props[names.uid]}` : null;
+        return `<option value="">${_esc(emptyLabel)}</option>` + this._svMeterChoices()
+            .map(c => `<option value="${_esc(c.value)}"${c.value === bound ? ' selected' : ''}>${_esc(c.label)}</option>`)
+            .join('');
+    };
+
+    // Bind a node to the Meter of a picked option, or to none. Exactly one of the two
+    // names is kept. A Meter that left the list after the options were drawn can still be
+    // picked; the node then shows no reading until it is back.
+    DWMControl.prototype._svBindMeter = function (props, slot, value) {
+        const names = meterProps(slot);
+        const named = String(value || '').slice(4);
+        const uid   = value?.startsWith('uid:') && named ? named : null;
+        const key   = value?.startsWith('key:') && isDeviceKey(named) ? named : null;
+        const bound = Boolean(uid || key);
+        const choice = this._svMeterChoices().find(c => c.value === value);
+        props[names.uid]  = uid;
+        props[names.key]  = key;
+        props[names.name] = bound ? choice?.name || uid || 'DWM V2' : null;
+        return bound;
+    };
+
+    // The power a Meter shows now in watts (may be negative), or null when it shows none.
+    const livePowerW = (record, powerType) => {
+        const snap = record?.connectionState === 'connected' ? record.state?.lastSnapshotRaw : null;
+        if (!snap) return null;
+        const w = parseFloat(snap[powerType || 'avg'] ?? snap.avg);
+        return Number.isFinite(w) ? w : null;
+    };
+
+    // Nodes from a saved drawing or a file. A deviceKey that could not be one is dropped.
+    DWMControl.prototype._svAddSavedNodes = function (nodes) {
+        if (!Array.isArray(nodes)) return;
+        for (const node of nodes) {
+            if (!node?.id || !node.type) continue;
+            for (const slot of METER_SLOTS) {
+                const { key } = meterProps(slot);
+                if (node.props?.[key] != null && !isDeviceKey(node.props[key])) delete node.props[key];
+            }
+            this.sv.nodes.set(node.id, node);
+        }
+    };
 
     // ─── Setup ───────────────────────────────────────────────────────────────
 
@@ -1128,15 +1232,7 @@
 
             // ── DWM Power Meter ───────────────────────────────────────────────
             if (node.type === 'dwm-meter') {
-                let deviceOptions = '<option value="">-- Unlinked --</option>';
-                if (window.dwm?.meterRegistry) {
-                    for (const [, record] of ownMeters()) {
-                        const uid      = record.apiUid || record.key;
-                        const name     = record.friendlyName || record.portPath || record.key;
-                        const selected = uid === node.props.deviceUid ? ' selected' : '';
-                        deviceOptions += `<option value="${_esc(uid)}"${selected}>${_esc(name)}</option>`;
-                    }
-                }
+                const deviceOptions = this._svMeterOptions(node.props, '', '-- Unlinked --');
 
                 html += `
 <div class="sv-props-field">
@@ -1162,7 +1258,7 @@
     </select>
 </div>
 <div class="sv-props-field sv-props-field--action">
-    <button class="sv-props-identify-btn" id="sv-prop-identify-btn"${!node.props.deviceUid ? ' disabled' : ''}>Identify</button>
+    <button class="sv-props-identify-btn" id="sv-prop-identify-btn"${!node.props.deviceUid && !node.props.deviceKey ? ' disabled' : ''}>Identify</button>
 </div>`;
             }
 
@@ -1322,18 +1418,8 @@
 
             // ── Return Loss / SWR ─────────────────────────────────────────────
             if (node.type === 'return-loss') {
-                const rlMeters = [];
-                if (window.dwm?.meterRegistry) {
-                    for (const [, record] of ownMeters()) {
-                        const uid  = record.apiUid || record.key;
-                        const name = record.friendlyName || record.portPath || record.key;
-                        rlMeters.push({ uid, name });
-                    }
-                }
-                const fwdOptions = '<option value="">-- None --</option>' +
-                    rlMeters.map(m => `<option value="${_esc(m.uid)}"${node.props.fwdDeviceUid === m.uid ? ' selected' : ''}>${_esc(m.name)}</option>`).join('');
-                const rflOptions = '<option value="">-- None --</option>' +
-                    rlMeters.map(m => `<option value="${_esc(m.uid)}"${node.props.rflDeviceUid === m.uid ? ' selected' : ''}>${_esc(m.name)}</option>`).join('');
+                const fwdOptions = this._svMeterOptions(node.props, 'fwd', '-- None --');
+                const rflOptions = this._svMeterOptions(node.props, 'rfl', '-- None --');
                 html += `
 <div class="sv-props-field">
     <label class="sv-props-label">Forward Power Meter</label>
@@ -1418,21 +1504,7 @@
                 if (deviceSel) {
                     deviceSel.addEventListener('change', () => {
                         this._svPushUndo();
-                        const uid = deviceSel.value;
-                        if (!uid) {
-                            node.props.deviceUid  = null;
-                            node.props.deviceName = null;
-                        } else {
-                            node.props.deviceUid = uid;
-                            node.props.deviceName = uid; // fallback
-                            if (window.dwm?.meterRegistry) {
-                                for (const record of ownMeters().map(([, record]) => record)) {
-                                    if ((record.apiUid || record.key) === uid) {
-                                        node.props.deviceName = record.friendlyName || record.portPath || uid;
-                                        break;
-                                    }
-                                }
-                            }
+                        if (this._svBindMeter(node.props, '', deviceSel.value)) {
                             // Auto-set label to device name
                             node.label = node.props.deviceName;
                             const labelInput = document.getElementById('sv-prop-label');
@@ -1465,17 +1537,8 @@
                 const identifyBtn = document.getElementById('sv-prop-identify-btn');
                 if (identifyBtn) {
                     identifyBtn.addEventListener('click', () => {
-                        const uid = node.props.deviceUid;
-                        if (uid && typeof this.identifyMeter === 'function' && window.dwm?.meterRegistry) {
-                            let mapKey = null;
-                            for (const [key, rec] of ownMeters()) {
-                                if ((rec.apiUid || rec.key) === uid || key === uid) {
-                                    mapKey = key;
-                                    break;
-                                }
-                            }
-                            if (mapKey !== null) this.identifyMeter(mapKey);
-                        }
+                        const bound = this._svBoundMeter(node.props, '', BY_EITHER);
+                        if (bound && typeof this.identifyMeter === 'function') this.identifyMeter(bound[0]);
                     });
                 }
 
@@ -1718,22 +1781,10 @@
                 const rlFwdSel  = document.getElementById('sv-prop-rl-fwd');
                 const rlRflSel  = document.getElementById('sv-prop-rl-rfl');
                 const rlModeSel = document.getElementById('sv-prop-rl-mode');
-                const rlMeters  = [];
-                if (window.dwm?.meterRegistry) {
-                    for (const [, record] of ownMeters()) {
-                        const uid  = record.apiUid || record.key;
-                        const name = record.friendlyName || record.portPath || record.key;
-                        rlMeters.push({ uid, name });
-                    }
-                }
-                const _findRLMeter = uid => rlMeters.find(m => m.uid === uid);
                 if (rlFwdSel) {
                     rlFwdSel.addEventListener('change', () => {
                         this._svPushUndo();
-                        const uid = rlFwdSel.value;
-                        const m   = _findRLMeter(uid);
-                        node.props.fwdDeviceUid  = uid || null;
-                        node.props.fwdDeviceName = m ? m.name : null;
+                        this._svBindMeter(node.props, 'fwd', rlFwdSel.value);
                         this._svRender();
                         this._svMarkDirty();
                     });
@@ -1741,10 +1792,7 @@
                 if (rlRflSel) {
                     rlRflSel.addEventListener('change', () => {
                         this._svPushUndo();
-                        const uid = rlRflSel.value;
-                        const m   = _findRLMeter(uid);
-                        node.props.rflDeviceUid  = uid || null;
-                        node.props.rflDeviceName = m ? m.name : null;
+                        this._svBindMeter(node.props, 'rfl', rlRflSel.value);
                         this._svRender();
                         this._svMarkDirty();
                     });
@@ -2000,30 +2048,11 @@
             if (node.type !== 'dwm-meter') continue;
 
             let powerText = '-- --';
-            let powerW    = null;
 
-            const deviceUid = node.props.deviceUid;
-            if (deviceUid && window.dwm?.meterRegistry) {
-                let record = null;
-                for (const rec of ownMeters().map(([, record]) => record)) {
-                    if (rec.apiUid === deviceUid) { record = rec; break; }
-                }
-
-                if (record &&
-                    record.connectionState === 'connected' &&
-                    record.state?.lastSnapshotRaw) {
-
-                    const snap      = record.state.lastSnapshotRaw;
-                    const powerType = node.props.powerType || 'avg';
-                    const rawVal    = snap[powerType] ?? snap.avg;
-                    const w         = parseFloat(rawVal);
-
-                    if (Number.isFinite(w) && typeof window.dwm.scalePower === 'function') {
-                        powerW = w >= 0 ? w : 0;
-                        const { scaled, unit } = window.dwm.scalePower(w);
-                        powerText = `${scaled.toFixed(2)} ${unit}`;
-                    }
-                }
+            const w = livePowerW(this._svBoundMeter(node.props)?.[1], node.props.powerType);
+            if (w !== null && typeof this.scalePower === 'function') {
+                const { scaled, unit } = this.scalePower(w);
+                powerText = `${scaled.toFixed(2)} ${unit}`;
             }
 
             const nodeG = nodesLayer.querySelector(`[data-node-id="${CSS.escape(node.id)}"]`);
@@ -2034,17 +2063,9 @@
         }
 
         // ── Return Loss / SWR nodes ────────────────────────────────────────────
-        const getRLPowerW = (deviceUid, powerType) => {
-            if (!deviceUid || !window.dwm?.meterRegistry) return null;
-            for (const rec of ownMeters().map(([, record]) => record)) {
-                if ((rec.apiUid || rec.key) === deviceUid) {
-                    if (rec.connectionState !== 'connected' || !rec.state?.lastSnapshotRaw) return null;
-                    const pt = powerType || 'avg';
-                    const w = parseFloat(rec.state.lastSnapshotRaw[pt] ?? rec.state.lastSnapshotRaw.avg);
-                    return Number.isFinite(w) && w > 0 ? w : null;
-                }
-            }
-            return null;
+        const getRLPowerW = (rlNode, slot, powerType) => {
+            const w = livePowerW(this._svBoundMeter(rlNode.props, slot, BY_UID_OR_KEY)?.[1], powerType);
+            return w !== null && w > 0 ? w : null;
         };
 
         for (const node of this.sv.nodes.values()) {
@@ -2055,8 +2076,8 @@
             if (!rlEl) continue;
 
             const rlPt = node.props?.rlPowerType || 'avg';
-            const pfwd = getRLPowerW(node.props?.fwdDeviceUid, rlPt);
-            const prfl = getRLPowerW(node.props?.rflDeviceUid, rlPt);
+            const pfwd = getRLPowerW(node, 'fwd', rlPt);
+            const prfl = getRLPowerW(node, 'rfl', rlPt);
             const mode = node.props?.displayMode || 'rl';
 
             if (pfwd !== null && prfl !== null) {
@@ -2078,17 +2099,8 @@
         const GAIN_TYPES = ['attenuator', 'amplifier', 'filter'];
 
         const getPowerW = (meterNode, powerType) => {
-            if (!meterNode?.props?.deviceUid) return null;
-            if (!window.dwm?.meterRegistry) return null;
-            let record = null;
-            for (const rec of ownMeters().map(([, record]) => record)) {
-                if (rec.apiUid === meterNode.props.deviceUid) { record = rec; break; }
-            }
-            if (!record || record.connectionState !== 'connected') return null;
-            if (!record.state?.lastSnapshotRaw) return null;
-            const pt = powerType || meterNode.props?.powerType || 'avg';
-            const w = parseFloat(record.state.lastSnapshotRaw[pt] ?? record.state.lastSnapshotRaw.avg);
-            return Number.isFinite(w) && w > 0 ? w : null;
+            const w = livePowerW(this._svBoundMeter(meterNode?.props)?.[1], powerType || meterNode?.props?.powerType);
+            return w !== null && w > 0 ? w : null;
         };
 
         for (const node of this.sv.nodes.values()) {
@@ -2135,24 +2147,11 @@
                 if (!node) { vals.push(''); continue; }
 
                 if (node.type === 'dwm-meter') {
-                    let numeric = '';
-                    const deviceUid = node.props.deviceUid;
-                    if (deviceUid && window.dwm?.meterRegistry) {
-                        for (const rec of ownMeters().map(([, record]) => record)) {
-                            if (rec.apiUid === deviceUid &&
-                                rec.connectionState === 'connected' &&
-                                rec.state?.lastSnapshotRaw) {
-                                const pt = node.props.powerType || 'avg';
-                                const w  = parseFloat(rec.state.lastSnapshotRaw[pt] ?? rec.state.lastSnapshotRaw.avg);
-                                if (Number.isFinite(w) && w >= 0) numeric = w.toFixed(6);
-                                break;
-                            }
-                        }
-                    }
-                    vals.push(numeric);
+                    const w = livePowerW(this._svBoundMeter(node.props)?.[1], node.props.powerType);
+                    vals.push(w !== null && w >= 0 ? w.toFixed(6) : '');
                 } else if (node.type === 'return-loss') {
-                    const pfwd = getRLPowerW(node.props?.fwdDeviceUid);
-                    const prfl = getRLPowerW(node.props?.rflDeviceUid);
+                    const pfwd = getRLPowerW(node, 'fwd');
+                    const prfl = getRLPowerW(node, 'rfl');
                     let numeric = '';
                     const mode = node.props?.displayMode || 'rl';
                     if (pfwd !== null && prfl !== null) {
@@ -2231,7 +2230,7 @@
                             unit:        'W',
                             measureType: mt.charAt(0).toUpperCase() + mt.slice(1),
                             powerType:   pt,
-                            device:      node.props?.deviceName || node.props?.deviceUid || '',
+                            device:      node.props?.deviceName || node.props?.deviceUid || node.props?.deviceKey || '',
                         });
                     } else {
                         const mode = node.props?.displayMode === 'swr' ? 'SWR' : 'Return Loss';
@@ -2423,11 +2422,7 @@
             const data = JSON.parse(raw);
             if (!data || data.version !== 1) return;
 
-            if (Array.isArray(data.nodes)) {
-                for (const node of data.nodes) {
-                    if (node?.id && node.type) this.sv.nodes.set(node.id, node);
-                }
-            }
+            this._svAddSavedNodes(data.nodes);
 
             if (Array.isArray(data.connections)) {
                 for (const conn of data.connections) {
@@ -2521,11 +2516,7 @@
                 this.sv.connections.clear();
                 this.sv.selectedNodeId = null;
                 this.sv.selectedConnId = null;
-                if (Array.isArray(data.nodes)) {
-                    for (const node of data.nodes) {
-                        if (node?.id && node.type) this.sv.nodes.set(node.id, node);
-                    }
-                }
+                this._svAddSavedNodes(data.nodes);
                 if (Array.isArray(data.connections)) {
                     for (const conn of data.connections) {
                         if (conn?.id) this.sv.connections.set(conn.id, conn);
@@ -2697,11 +2688,7 @@
                 this.sv.selectedNodeId  = null;
                 this.sv.selectedConnId  = null;
                 this.sv.selectedNodeIds.clear();
-                if (Array.isArray(data.nodes)) {
-                    for (const node of data.nodes) {
-                        if (node?.id && node.type) this.sv.nodes.set(node.id, node);
-                    }
-                }
+                this._svAddSavedNodes(data.nodes);
                 if (Array.isArray(data.connections)) {
                     for (const conn of data.connections) {
                         if (conn?.id) this.sv.connections.set(conn.id, conn);
@@ -2956,7 +2943,7 @@
     function _defaultProps(typeId) {
         const gpt = { gainPowerType: 'avg' };
         if (typeId === 'attenuator')   return { attenuationDb: 3, ...gpt };
-        if (typeId === 'dwm-meter')    return { deviceUid: null, deviceName: null, measureType: 'forward', powerType: 'avg' };
+        if (typeId === 'dwm-meter')    return { deviceUid: null, deviceKey: null, deviceName: null, measureType: 'forward', powerType: 'avg' };
         if (typeId === 'amplifier')    return { gainDb: null, ...gpt };
         if (typeId === 'transmitter')  return { powerW: null, freqMHz: null };
         if (typeId === 'filter')       return { filterType: 'lowpass', ...gpt, freqMHz: null, bandwidthMHz: null };
@@ -2965,7 +2952,7 @@
         if (['hybrid-3db', 'coupler'].includes(typeId)) return {};
         if (typeId === 'combiner' || typeId === 'splitter') return { numPorts: 2 };
         if (typeId === 'antenna')      return { freqMHz: null };
-        if (typeId === 'return-loss')  return { fwdDeviceUid: null, fwdDeviceName: null, rflDeviceUid: null, rflDeviceName: null, displayMode: 'rl' };
+        if (typeId === 'return-loss')  return { fwdDeviceUid: null, fwdDeviceKey: null, fwdDeviceName: null, rflDeviceUid: null, rflDeviceKey: null, rflDeviceName: null, displayMode: 'rl' };
         if (typeId === 'tx-line')      return { lengthFt: null };
         return {};
     }
