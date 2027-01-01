@@ -58,6 +58,12 @@
                             <p class="sv-props-label" id="network-pairing-title">Pair the iPhone or iPad app</p>
                             <div class="network-pairing-qr" id="network-pairing-qr" role="img" aria-label="Pairing code for the phone app"></div>
                             <p class="settings-help" id="network-pairing-help">In the DWM Control app on the phone, choose to pair with a computer and point the camera at this code. It holds this computer's addresses and the fingerprint of its key, never the password. The app asks for the password once.</p>
+                            <label class="sv-props-label" for="network-pairing-code">Pairing code for another computer</label>
+                            <div class="network-inline">
+                                <input type="text" id="network-pairing-code" class="sv-props-input" readonly spellcheck="false" aria-describedby="network-pairing-code-help">
+                                <button type="button" class="btn btn-secondary btn-small" id="network-pairing-copy">Copy pairing code</button>
+                            </div>
+                            <p class="settings-help" id="network-pairing-code-help" role="status" aria-live="polite">The same code as text. On the other computer, choose Add a Meter Host on the Control tab and paste it.</p>
                         </div>
                         <div class="sv-props-field">
                             <label class="sv-props-label" for="network-port">Port</label>
@@ -214,6 +220,8 @@
         drawing.dataset.code = svg ? status.pairing.code : '';
       }
       pairing.hidden = !svg;
+      const text = $('network-pairing-code');
+      if (text) text.value = svg ? status.pairing.code : '';
     }
 
     const port = $('network-port');
@@ -291,10 +299,38 @@
     }
   };
 
+  // The pairing code holds addresses and a key fingerprint, never the password, so it
+  // may go on the clipboard. Where the clipboard refuses, the text is selected instead.
+  P._networkCopyPairingCode = async function() {
+    const field = document.getElementById('network-pairing-code');
+    const help = document.getElementById('network-pairing-code-help');
+    const code = field ? String(field.value || '') : '';
+    if (!code) return false;
+    let copied = false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(code);
+        copied = true;
+      }
+    } catch (_) { copied = false; }
+    if (!copied) {
+      try { field.focus(); field.select(); copied = document.execCommand('copy') === true; } catch (_) { copied = false; }
+    }
+    const said = copied
+      ? 'Copied. On the other computer, choose Add a Meter Host on the Control tab and paste it.'
+      : 'Could not copy it. The code is selected: copy it from the box.';
+    if (help) help.textContent = said;
+    if (copied && typeof this.announce === 'function') this.announce('Pairing code copied');
+    return copied;
+  };
+
   P._bindSettingsNetwork = function() {
     const $ = (id) => document.getElementById(id);
     const api = window.electronAPI;
     this._bindPairedHosts?.();
+
+    $('network-pairing-copy')?.addEventListener('click', () => this._networkCopyPairingCode());
+    $('network-pairing-code')?.addEventListener('focus', (event) => { try { event.target.select(); } catch (_) { /* nothing to select */ } });
 
     $('network-enabled')?.addEventListener('change', (event) => {
       this._networkUpdate({ enabled: Boolean(event.target.checked) });
