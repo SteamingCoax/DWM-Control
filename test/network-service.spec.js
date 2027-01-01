@@ -185,7 +185,8 @@ describe('RemoteAccessService', () => {
     assert.equal(url.searchParams.get('p'), String(port));
     assert.ok(url.searchParams.getAll('a').length >= 1);
     assert.ok(url.searchParams.get('n'));
-    assert.doesNotMatch(pairing.code, /long|enough|pw/, 'never the password');
+    // Not the two-letter end of it: a key's fingerprint is 43 random characters and holds "pw" about one time in a hundred.
+    assert.doesNotMatch(pairing.code, /long|enough/, 'never the password');
     assert.equal(pairing.qr.rows.length, pairing.qr.size);
     assert.equal(service.getState().status.pairing, pairing, 'drawn once, not at every look');
 
