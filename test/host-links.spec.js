@@ -444,6 +444,27 @@ describe('raw commands and firmware updates on another Meter Host', () => {
     assert.ok(of(events, 'raw').length <= 200, String(of(events, 'raw').length));
   });
 
+  it('does not send a command to a port its Meter left while it was being opened', async () => {
+    const { calls, script } = await start({ 'open-serial-port': async (_arg, s) => { s.say('meters-event', { type: 'meters', meters: [{ key: 'port:c', state: 'connected', portPath: PORT }] }); return { success: true }; } });
+    const sent = await links.act('raw-write', { key, data: 'sys.rst\r\n' });
+    assert.equal(sent.code, 'NO_METER');
+    assert.equal(calls.some(([c]) => c === 'write-serial'), false);
+    assert.deepEqual(calls.at(-1), ['close-serial-port', { portPath: PORT }]);
+  });
+
+  it('leaves nothing open there for a command that was refused, and is not drowned by long answers', async () => {
+    const { calls, events, script } = await start({ 'write-serial': { success: false, notAllowed: true } });
+    for (let i = 0; i < 20; i += 1) await links.act('raw-write', { key, data: 'cmd\r\n' });
+    assert.equal(calls.filter(([c]) => c === 'open-serial-port').length, calls.filter(([c]) => c === 'close-serial-port').length);
+    links.stop();
+    const again = await start();
+    await links.act('raw-write', { key, data: 'cmd\r\n' });
+    for (let i = 0; i < 150; i += 1) again.script.say('serial-data', { portPath: PORT, data: 'x'.repeat(4096) });
+    const got = of(again.events, 'raw').reduce((n, e) => n + e.data.length, 0);
+    assert.ok(got <= 65536 * 2, String(got)); // a second may turn over while this runs
+    assert.ok(got < 150 * 4096);
+  });
+
   it('lets go of what was open when the Meter goes or moves', async () => {
     const { calls, script } = await start();
     await links.act('raw-write', { key, data: 'cmd\r\n' });

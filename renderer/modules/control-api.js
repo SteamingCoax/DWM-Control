@@ -8,6 +8,9 @@
     // Only for raw commands: the host reads the meters (host-meters.js), so the one thing
     // that arrives here is the reply to something typed into a card's raw command box.
 
+    const RAW_LINE_MAX = 8192;
+    const RAW_LINES_AT_ONCE = 50;
+
     DWMControl.prototype.attachDeviceControlSerialListener = function() {
         if (this._serialListenerAttached || !window.electronAPI || !window.electronAPI.onSerialData) return;
         window.electronAPI.onSerialData((portPath, data) => {
@@ -32,9 +35,13 @@
 
         record.state.serialBuffer += data;
         const lines = record.state.serialBuffer.split('\n');
-        record.state.serialBuffer = lines.pop() || '';
+        // No line of a meter's is this long: what has no end is dropped, so that nothing
+        // sending without one can make this window hold and search more and more.
+        const rest = lines.pop() || '';
+        record.state.serialBuffer = rest.length > RAW_LINE_MAX ? '' : rest;
 
-        lines.forEach(line => {
+        // And only the last few of many lines at once are looked at.
+        lines.slice(-RAW_LINES_AT_ONCE).forEach(line => {
             const normalized = line.replace(/\r$/, '').trim();
             if (normalized) this.handleControlSerialLine(key, normalized);
         });
@@ -102,6 +109,9 @@
             // Its Meter Host opens the port and sends the command; its switches decide.
             const command = this._decodeRawDebugCommand(rawValue);
             this.appendMeterDebug(key, 'TX', command);
+            // Its answer can come before this request's own: listen from now, and let
+            // _hostCloseRawPort close there what this opened.
+            record._hostRawOpen = true;
             let sent = null;
             try { sent = await window.electronAPI.pairedHostRawWrite(key, command); } catch (_) { sent = null; }
             if (!sent || !sent.success) {
@@ -109,7 +119,6 @@
                 this.setMeterStatus(key, `Raw send failed: ${why}`, 'error');
                 return;
             }
-            record._hostRawOpen = true; // closed by _hostCloseRawPort when the meter goes
             this.setMeterStatus(key, 'Raw command sent. Watch RX below for the response.', 'ready');
             return;
         }
@@ -468,7 +477,9 @@
     DWMControl.prototype._fwWaitForDfuDevice = async function(timeoutMs = 30000, intervalMs = 1000, key = null) {
         let lastError = null;
         const remote = Boolean(key && this.meterRegistry.get(key)?.remoteHost);
-        for (let elapsed = 0; ; elapsed += intervalMs) {
+        // By the clock: a Meter Host that answers slowly does not make the wait longer.
+        const began = Date.now();
+        for (let elapsed = 0; ; elapsed = Math.max(elapsed + intervalMs, Date.now() - began)) {
             try {
                 const result = remote ? await window.electronAPI.pairedHostFwDevices(key) : await window.electronAPI.getDfuDevices();
                 const devices = (result && result.success && Array.isArray(result.devices)) ? result.devices : [];
@@ -549,14 +560,15 @@
         if (!record || !fw || !fw.version) return;
         if (fw.stage !== 'available' && fw.stage !== 'error') return; // running or not checked: ignore
 
-        // dfu-util flashes whichever DFU device it finds, so only one update app-wide.
+        // dfu-util flashes whichever DFU device it finds, so only one update on a computer
+        // at a time: this one, or the Meter Host the meter is on.
         for (const [k, r] of this.meterRegistry) {
-            if (k !== key && this._fwIsRunning(r)) {
+            if (k !== key && (r.remoteHost || null) === (record.remoteHost || null) && this._fwIsRunning(r)) {
                 this._fwStatus(key, 'Another meter is being updated. Wait for it to finish.', 'warning');
                 return;
             }
         }
-        if (this.isUploading) {
+        if (this.isUploading && !record.remoteHost) {
             this._fwStatus(key, 'A firmware upload is running on the Firmware tab. Wait for it to finish.', 'warning');
             return;
         }

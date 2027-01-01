@@ -80,6 +80,14 @@
         }
         // Its firmware switch decides whether its Meters' cards offer an update.
         const allowed = (h) => Boolean(h && h.permissions && h.permissions.firmware);
+        if (before && allowed(before) !== allowed(host)) {
+            // The board keeps a card it has drawn: take these away so they are drawn again,
+            // with or without the update button.
+            for (const record of this._pairedRecords(host.id)) {
+                if (this._fwIsRunning?.(record)) continue;
+                try { document.getElementById(`meter-card-${this.meterSafeId(record.key)}`)?.remove(); } catch (_) { /* nothing drawn */ }
+            }
+        }
         if (!before || before.name !== host.name || before.state !== host.state || before.error !== host.error || allowed(before) !== allowed(host)) this._hostDrawBoard();
         if (!before || before.state !== host.state) {
             this.appendOutput?.(`Meter Host ${host.name}: ${host.state === 'connected' ? 'connected' : (host.error || STATE_TEXT[host.state] || host.state)}`);
@@ -109,6 +117,9 @@
         for (const id of [...this.pairedHosts.keys()]) {
             if (wanted.has(id)) continue;
             this.pairedHosts.delete(id);
+            // Forgotten: nothing of it stays, not even a card held for an update it was doing.
+            for (const record of this._pairedRecords(id)) if (record.state?.fwUpdate) record.state.fwUpdate = { stage: 'idle' };
+            if (this._fwRemoteProgress?.host === id) this._fwRemoteProgress = null;
             this._hostSyncMeters([], {}, id);
             this._pairedPruneOrder(id, 0); // forgotten: nothing of it is remembered
             gone = true;
@@ -476,13 +487,16 @@
 
     // Brings the cards in step with what the Sites keep: a card for each comparison a
     // Site has, its Meters as the Site says, and none for one that was removed elsewhere.
+    // A card this window made for a comparison a Site keeps, not one the user added here.
+    const madeFromSite = (kind, cfg) => typeof cfg.id === 'string' && cfg.id.startsWith(`${kind}-site-`);
+
     P._siteItemsApply = function() {
         if (!Array.isArray(this._sites) || !this.config) return;
         for (const { list } of COMPARISONS) if (!Array.isArray(this.config[list])) this.config[list] = [];
         const seen = new Set(); // "<kind>:<item id>"
         let changed = false;
         // One limit for all kinds together: a Site cannot fill the board with either.
-        let fromSites = COMPARISONS.reduce((n, { list }) => n + this.config[list].filter(cfg => cfg.item).length, 0);
+        let fromSites = COMPARISONS.reduce((n, { kind, list }) => n + this.config[list].filter(cfg => cfg.item || madeFromSite(kind, cfg)).length, 0);
         for (const site of this._sites) {
             for (const item of site.items || []) {
                 const type = COMPARISONS.find(entry => entry.kind === item.kind);
@@ -517,9 +531,11 @@
                 // Its Site still has the first Meter's Meter Host: the comparison was removed
                 // there, so the card goes too. Otherwise the Site or the Meter Host's place in
                 // it is gone, and the card stays as this window's own.
+                // A card a Site made here goes with it whatever else: it was never this
+                // window's own, so no Site can leave cards behind by coming and going.
                 const ref = this._siteRefFor(cfg[type.first]);
                 const site = this._sites.find(entry => entry.id === cfg.item.site);
-                if (site && ref && site.hosts.some(host => host.k === ref.k)) this[type.remove](cfg.id, { fromSite: true });
+                if (madeFromSite(type.kind, cfg) || (site && ref && site.hosts.some(host => host.k === ref.k))) this[type.remove](cfg.id, { fromSite: true });
                 else delete cfg.item;
                 changed = true;
             }

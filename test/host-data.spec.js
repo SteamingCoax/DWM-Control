@@ -41,6 +41,11 @@ describe('a Meter of another Meter Host', () => {
     assert.deepEqual(view.commands, ['pwr.snap', 'sys.id']);
   });
 
+  it('takes out what turns the direction of writing around', () => {
+    assert.equal(data.meter(HOST, { key: 'port:a', name: 'fwd\u202egnp.exe\u2066' }).name, 'fwdgnp.exe');
+    assert.equal(data.rawText('a\u202eb\r\n'), 'ab\r\n');
+  });
+
   it('loses everything else', () => {
     const hostile = meter({
       name: 'a\r\n<img src=x onerror=1>\u0000'.padEnd(500, 'x'), state: 'owned', uid: { toString: () => 'x' }, protocolVersion: 9,

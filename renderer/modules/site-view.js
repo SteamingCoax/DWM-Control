@@ -2216,6 +2216,13 @@
 
             // Build column metadata from current meter nodes
             const colIds   = [];
+            // A name in the log file: a label, or what a Meter calls itself (a Meter of another
+            // Meter Host says what it likes). Nothing in it starts a new cell or line, and it
+            // does not begin as a formula would in a spreadsheet.
+            const logText = (value) => {
+                const text = String(value ?? '').replace(/[,;\t\r\n"]+/g, ' ').trim().slice(0, 64);
+                return /^[=+\-@]/.test(text) ? `'${text}` : text;
+            };
             const colMeta  = [];   // { shortName, label, type, unit, measureType, powerType, displayMode }
             for (const node of this.sv.nodes.values()) {
                 if (node.type === 'dwm-meter' || node.type === 'return-loss') {
@@ -2224,19 +2231,19 @@
                         const mt = node.props?.measureType || 'forward';
                         const pt = (node.props?.powerType || 'avg').toUpperCase();
                         colMeta.push({
-                            shortName:   (node.label || node.id).replace(/,/g, ';'),
-                            label:       node.label || node.id,
+                            shortName:   logText(node.label || node.id),
+                            label:       logText(node.label || node.id),
                             type:        'Power',
                             unit:        'W',
                             measureType: mt.charAt(0).toUpperCase() + mt.slice(1),
                             powerType:   pt,
-                            device:      node.props?.deviceName || node.props?.deviceUid || node.props?.deviceKey || '',
+                            device:      logText(node.props?.deviceName || node.props?.deviceUid || node.props?.deviceKey || ''),
                         });
                     } else {
                         const mode = node.props?.displayMode === 'swr' ? 'SWR' : 'Return Loss';
                         colMeta.push({
-                            shortName:   (node.label || node.id).replace(/,/g, ';'),
-                            label:       node.label || node.id,
+                            shortName:   logText(node.label || node.id),
+                            label:       logText(node.label || node.id),
                             type:        mode,
                             unit:        mode === 'SWR' ? 'ratio' : 'dB',
                             measureType: '',
@@ -2272,7 +2279,7 @@
                     case 'transmitter': return [p.powerW != null ? `${p.powerW} W` : '', p.freqMHz != null ? `${p.freqMHz} MHz` : ''].filter(Boolean).join(', ');
                     case 'amplifier':   return p.gainDb != null ? `Gain: ${p.gainDb >= 0 ? '+' : ''}${p.gainDb} dB` : '';
                     case 'attenuator':  return `${p.attenuationDb ?? 3} dB`;
-                    case 'dwm-meter':   return `${p.measureType || 'Forward'} ${(p.powerType || 'avg').toUpperCase()}${p.deviceName ? ' — ' + p.deviceName : ''}`;
+                    case 'dwm-meter':   return `${p.measureType || 'Forward'} ${(p.powerType || 'avg').toUpperCase()}${p.deviceName ? ' — ' + logText(p.deviceName) : ''}`;
                     case 'return-loss': return `Mode: ${p.displayMode === 'swr' ? 'SWR' : 'Return Loss'}`;
                     case 'coax-switch': return `1:${p.numPorts ?? 2}, Active: P${p.activePort ?? 1}`;
                     case 'combiner':    return `${p.numPorts ?? 2}:1`;
@@ -2294,7 +2301,7 @@
                 const typeStr  = TYPE_LABEL[n.type] || n.type;
                 const propsStr = nodeProps(n);
                 const pad      = (s, l) => s + ' '.repeat(Math.max(0, l - s.length));
-                schematicLines.push(`#   ${pad(n.label || n.id, 14)}  ${pad(typeStr, 14)}  ${propsStr}`);
+                schematicLines.push(`#   ${pad(logText(n.label || n.id), 14)}  ${pad(typeStr, 14)}  ${propsStr}`);
             }
 
             // Connection list — resolve port labels for readability
