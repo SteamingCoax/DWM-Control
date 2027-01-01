@@ -100,6 +100,10 @@ describe('Meters of another Meter Host in the window', () => {
     assert.match(card, /class="meter-card meter-card-remote"/);
     assert.match(card, /aria-label="Meter DWM V2, remote, on Tower"/);
     assert.match(card, /class="meter-remote-badge"[^>]*>Remote · Tower</);
+    record.friendlyName = 'tower fwd';
+    assert.equal(ctl._meterCardLabel(record), 'Meter tower fwd, remote, on Tower', 'and still says so once its name is read');
+    assert.equal(ctl._meterCardLabel(ctl.meterRegistry.get(LOCAL)), 'Meter DWM V2');
+    record.friendlyName = 'DWM V2';
     assert.doesNotMatch(card, /check-updates/, 'firmware is updated where the meter is');
     const own = ctl.renderMeterCard(ctl.meterRegistry.get(LOCAL));
     assert.doesNotMatch(own, /meter-card-remote|meter-remote-badge|, remote,/);

@@ -707,7 +707,7 @@
             headerName.textContent = record.friendlyName || 'DWM V2';
         }
         const meterCard = document.getElementById(`meter-card-${sid}`);
-        if (meterCard) meterCard.setAttribute('aria-label', `Meter ${record.friendlyName || 'DWM V2'}`);
+        if (meterCard) meterCard.setAttribute('aria-label', this._meterCardLabel(record));
         const headerUid = document.getElementById(`meter-${sid}-header-uid`);
         if (headerUid && record.apiUid) headerUid.textContent = record.apiUid;
 
