@@ -182,9 +182,14 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$SIGNING_KEYCHAIN"
-          MAC_OUT_DIR="${RUNNER_TEMP}/dwm-dist"
+          export MAC_OUT_DIR="${RUNNER_TEMP}/dwm-dist"
           rm -rf "$MAC_OUT_DIR" || true
-          COPYFILE_DISABLE=1 npx electron-builder --mac --publish=never --config.directories.output="$MAC_OUT_DIR"
+          # `hdiutil create` on the hosted runner sometimes never returns. A whole
+          # build takes about 10 minutes, so stop one at 25 and start again from an
+          # empty output folder: three attempts fit inside the job's 90 minutes.
+          export RETRY_CLEANUP='killall hdiutil diskimages-helper 2>/dev/null; rm -rf "${MAC_OUT_DIR:?}"'
+          COPYFILE_DISABLE=1 build/run-with-retry.sh 3 1500 \
+            npx electron-builder --mac --publish=never --config.directories.output="$MAC_OUT_DIR"
 
       - name: Remove build keychain
         if: always()
