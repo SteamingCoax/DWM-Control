@@ -202,6 +202,14 @@ describe('Meters of another Meter Host in the window', () => {
     assert.deepEqual(main.calls, [['rename', remoteKey(), 'new_name']]);
   });
 
+  it('can be compared with a meter of this computer in an SWR card, and say where they are in its lists', async () => {
+    main.hosts = [{ ...link(HOST, { name: 'To<wer' }), meters: [view(HOST, 'port:a')], history: {} }];
+    await ctl.setupPairedHosts();
+    const options = ctl._swrMeterOptions(remoteKey(), LOCAL);
+    assert.match(options, new RegExp(`<option value="host:${HOST}\\|port:a" selected>DWM V2  ·  remote, on To&lt;wer</option>`));
+    assert.match(options, /DWM V2  ·  cu\.usbmodemLOCAL1  \(in use\)/);
+  });
+
   it('cannot be sent raw commands or a firmware update from here', async () => {
     main.hosts = [{ ...link(HOST), meters: [view(HOST, 'port:a')], history: {} }];
     await ctl.setupPairedHosts();
@@ -214,6 +222,47 @@ describe('Meters of another Meter Host in the window', () => {
     await ctl.runInlineFirmwareUpdate(remoteKey());
     assert.deepEqual(main.calls, []);
     assert.equal(seen.status.filter((s) => s.key === remoteKey() && s.tone === 'warning').length, 3);
+  });
+
+  it('cannot fill this computer\'s saved settings with meters that came and went', async () => {
+    main.hosts = [{ ...link(HOST), meters: [view(HOST, 'port:a')], history: {} }];
+    await ctl.setupPairedHosts();
+    ctl.config.meterCards = { [remoteKey('port:a')]: { viewMode: 'history' } };
+    for (let round = 0; round < 20; round += 1) {
+      emit({ type: 'meters', host: HOST, meters: Array.from({ length: 32 }, (_, i) => view(HOST, `port:r${round}-${i}`)) });
+      ctl.config.meterCards[remoteKey(`port:r${round}-0`)] = { viewMode: 'history' };
+    }
+    const remembered = (list, lead) => list.filter((entry) => entry.startsWith(`${lead}host:${HOST}|`)).length;
+    assert.ok(remembered(ctl.config.meterCardOrder, '') <= 64, `${remembered(ctl.config.meterCardOrder, '')} remembered`);
+    assert.ok(remembered(ctl.config.boardCardOrder, 'meter:') <= 64);
+    assert.ok(Object.keys(ctl.config.meterCards).length <= 64);
+    assert.ok(ctl.config.meterCardOrder.includes(LOCAL), 'this computer\'s own are untouched');
+
+    // Forgotten: nothing of it is remembered.
+    main.hosts = [];
+    emit({ type: 'hosts', hosts: [] });
+    await sleep(5);
+    assert.equal(remembered(ctl.config.meterCardOrder, ''), 0);
+    assert.equal(remembered(ctl.config.boardCardOrder, 'meter:'), 0);
+    assert.deepEqual(Object.keys(ctl.config.meterCards), []);
+    assert.deepEqual(ctl.config.meterCardOrder, [LOCAL]);
+  });
+
+  it('are never taken for the meter this computer has just updated, whatever serial number they give', async () => {
+    main.hosts = [{ ...link(HOST), meters: [view(HOST, 'port:a', { serialNumber: 'SN-LOCAL' })], history: {} }];
+    await ctl.setupPairedHosts();
+    ctl.meterRegistry.get(LOCAL).connectionState = 'disconnected'; // away, being flashed
+    ctl._fwWaitingSince = 0;
+    assert.equal(await ctl._fwFindReturnedMeter({ key: LOCAL, serialNumber: 'SN-LOCAL' }), null);
+    assert.equal(await ctl._fwFindReturnedMeter({}), null);
+    ctl.meterRegistry.get(LOCAL).connectionState = 'connected';
+    assert.equal((await ctl._fwFindReturnedMeter({ key: LOCAL })).key, LOCAL);
+  });
+
+  it('cannot stand in for a meter in a drawing by giving its id', () => {
+    const source = fs.readFileSync(path.join(root, 'renderer/modules/site-view.js'), 'utf8');
+    assert.equal(source.match(/meterRegistry\.(entries|values)\(\)/g).length, 1, 'every lookup goes through ownMeters');
+    assert.match(source, /const ownMeters = \(\) => \[\.\.\.window\.dwm\.meterRegistry\.entries\(\)\]\.filter\(\(\[, record\]\) => !record\.remoteHost\);/);
   });
 
   it('are not there at all in a browser or phone signed in to this computer', async () => {

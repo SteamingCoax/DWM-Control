@@ -15,6 +15,11 @@
 
     const SVG_NS = 'http://www.w3.org/2000/svg';
 
+    // The Meters a drawing can be bound to: this computer's own. A Meter of another Meter
+    // Host (record.remoteHost) is left out, because a drawing names a Meter by the id the
+    // Meter itself reports, and another computer can report any id it likes.
+    const ownMeters = () => [...window.dwm.meterRegistry.entries()].filter(([, record]) => !record.remoteHost);
+
     // ─── Setup ───────────────────────────────────────────────────────────────
 
     DWMControl.prototype.setupSiteView = function () {
@@ -1125,7 +1130,7 @@
             if (node.type === 'dwm-meter') {
                 let deviceOptions = '<option value="">-- Unlinked --</option>';
                 if (window.dwm?.meterRegistry) {
-                    for (const [, record] of window.dwm.meterRegistry.entries()) {
+                    for (const [, record] of ownMeters()) {
                         const uid      = record.apiUid || record.key;
                         const name     = record.friendlyName || record.portPath || record.key;
                         const selected = uid === node.props.deviceUid ? ' selected' : '';
@@ -1319,7 +1324,7 @@
             if (node.type === 'return-loss') {
                 const rlMeters = [];
                 if (window.dwm?.meterRegistry) {
-                    for (const [, record] of window.dwm.meterRegistry.entries()) {
+                    for (const [, record] of ownMeters()) {
                         const uid  = record.apiUid || record.key;
                         const name = record.friendlyName || record.portPath || record.key;
                         rlMeters.push({ uid, name });
@@ -1421,7 +1426,7 @@
                             node.props.deviceUid = uid;
                             node.props.deviceName = uid; // fallback
                             if (window.dwm?.meterRegistry) {
-                                for (const record of window.dwm.meterRegistry.values()) {
+                                for (const record of ownMeters().map(([, record]) => record)) {
                                     if ((record.apiUid || record.key) === uid) {
                                         node.props.deviceName = record.friendlyName || record.portPath || uid;
                                         break;
@@ -1463,7 +1468,7 @@
                         const uid = node.props.deviceUid;
                         if (uid && typeof this.identifyMeter === 'function' && window.dwm?.meterRegistry) {
                             let mapKey = null;
-                            for (const [key, rec] of window.dwm.meterRegistry.entries()) {
+                            for (const [key, rec] of ownMeters()) {
                                 if ((rec.apiUid || rec.key) === uid || key === uid) {
                                     mapKey = key;
                                     break;
@@ -1715,7 +1720,7 @@
                 const rlModeSel = document.getElementById('sv-prop-rl-mode');
                 const rlMeters  = [];
                 if (window.dwm?.meterRegistry) {
-                    for (const [, record] of window.dwm.meterRegistry.entries()) {
+                    for (const [, record] of ownMeters()) {
                         const uid  = record.apiUid || record.key;
                         const name = record.friendlyName || record.portPath || record.key;
                         rlMeters.push({ uid, name });
@@ -2000,7 +2005,7 @@
             const deviceUid = node.props.deviceUid;
             if (deviceUid && window.dwm?.meterRegistry) {
                 let record = null;
-                for (const rec of window.dwm.meterRegistry.values()) {
+                for (const rec of ownMeters().map(([, record]) => record)) {
                     if (rec.apiUid === deviceUid) { record = rec; break; }
                 }
 
@@ -2031,7 +2036,7 @@
         // ── Return Loss / SWR nodes ────────────────────────────────────────────
         const getRLPowerW = (deviceUid, powerType) => {
             if (!deviceUid || !window.dwm?.meterRegistry) return null;
-            for (const rec of window.dwm.meterRegistry.values()) {
+            for (const rec of ownMeters().map(([, record]) => record)) {
                 if ((rec.apiUid || rec.key) === deviceUid) {
                     if (rec.connectionState !== 'connected' || !rec.state?.lastSnapshotRaw) return null;
                     const pt = powerType || 'avg';
@@ -2076,7 +2081,7 @@
             if (!meterNode?.props?.deviceUid) return null;
             if (!window.dwm?.meterRegistry) return null;
             let record = null;
-            for (const rec of window.dwm.meterRegistry.values()) {
+            for (const rec of ownMeters().map(([, record]) => record)) {
                 if (rec.apiUid === meterNode.props.deviceUid) { record = rec; break; }
             }
             if (!record || record.connectionState !== 'connected') return null;
@@ -2133,7 +2138,7 @@
                     let numeric = '';
                     const deviceUid = node.props.deviceUid;
                     if (deviceUid && window.dwm?.meterRegistry) {
-                        for (const rec of window.dwm.meterRegistry.values()) {
+                        for (const rec of ownMeters().map(([, record]) => record)) {
                             if (rec.apiUid === deviceUid &&
                                 rec.connectionState === 'connected' &&
                                 rec.state?.lastSnapshotRaw) {
