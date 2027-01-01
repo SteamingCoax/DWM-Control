@@ -407,7 +407,11 @@
         // Only Sites of Meter Hosts that are not paired here: the board as it always was.
         if (!out.length && !paired.length) return null;
         if (rest.length && out.length) out.push({ id: 'site:none', kind: 'site', title: 'Not in a site' });
-        return out.concat(rest);
+        const all = out.concat(rest);
+        // One Site and nothing outside it: its name over the whole board says nothing,
+        // so the Meter Hosts are shown without it.
+        const siteHeadings = all.filter(s => s.kind === 'site');
+        return siteHeadings.length === 1 ? all.filter(s => s.kind !== 'site') : all;
     };
 
     // ─── Comparisons kept in a Site ─────────────────────────────────────────────

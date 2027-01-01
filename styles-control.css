@@ -1165,10 +1165,10 @@
 
 .meter-live-section {
     border-top: 1px solid var(--border-color);
-  padding: 16px 0;
+  padding: 10px 0;
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 10px;
     background: var(--readings-bar-bg, rgba(0,0,0,0.08));
   flex: 1 1 auto;
 }
@@ -1342,7 +1342,8 @@
 .meter-gauge-radial-pair {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 12px;
+    padding: 0 16px; /* the selects and gauges line up with the toolbar above them */
 }
 
 /* ── Layout variants driven by data-layout on .meter-gauges-view ── */
@@ -1777,7 +1778,14 @@
     display: flex;
     justify-content: flex-end;
     padding: 8px 16px 0;
-    margin-bottom: -4px;
+    margin-bottom: -8px;
+}
+
+.meter-board-bar .btn {
+    min-height: 28px;
+    height: 28px;
+    padding: 2px 10px;
+    font-size: 12px;
 }
 
 .meter-board-bar[hidden] {
@@ -1921,7 +1929,7 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 18px 20px;
+    padding: 10px 16px;
     flex-wrap: wrap;
 }
 
@@ -2057,6 +2065,8 @@
     padding: 3px 10px;
     font-size: 12px;
     line-height: 1.5;
+    min-height: 30px;
+    height: 30px;
 }
 
 .meter-settings-btn {
@@ -3061,11 +3071,8 @@
 }
 
 
-/* A Meter of another Meter Host (renderer/modules/paired-hosts.js): marked on the card's
-   edge and by name, so it is never taken for one connected to this computer. */
-.meter-card.meter-card-remote {
-    border-left: 4px solid var(--accent-primary);
-}
+/* A Meter of another Meter Host (renderer/modules/paired-hosts.js): marked by name and
+   under its Meter Host's heading, so it is never taken for one connected to this computer. */
 
 .meter-remote-badge {
     display: inline-block;

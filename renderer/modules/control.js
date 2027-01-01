@@ -1295,6 +1295,7 @@ ${remoteName && !this._pairedHostAllows?.(record.remoteHost, 'firmware') ? '' : 
     // ─── Canvas resize / zoom repaint ─────────────────────────────────────────
 
     DWMControl.prototype._repaintAllCanvases = function() {
+      this._gaugeCapW = 0; // the window or the columns may have changed (_gaugeFitWidth)
       document.querySelectorAll('canvas.meter-gauge-radial-canvas, canvas.meter-history-canvas').forEach(canvas => {
         delete canvas.dataset.cssWidth;
         delete canvas.dataset.cssHeight;
