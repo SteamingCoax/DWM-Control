@@ -440,12 +440,11 @@ describe('Add a Meter Host', () => {
   beforeEach(async () => {
     els = {};
     for (const name of ['dialog', 'title', 'close', 'step-code', 'code', 'use-code', 'step-password', 'about', 'password', 'keep', 'back', 'connect', 'status',
-      'by-address', 'step-address', 'address', 'port', 'find', 'address-back', 'step-check', 'check-about', 'fingerprint', 'no-match', 'match']) {
+      'address', 'port', 'find', 'step-check', 'check-about', 'fingerprint', 'no-match', 'match']) {
       const id = name === 'dialog' ? 'add-host-dialog' : `add-host-${name}`;
       els[id] = makeElement(id);
     }
     el('step-password').hidden = true;
-    el('step-address').hidden = true;
     el('step-check').hidden = true;
     el('dialog').open = false;
     el('dialog').showModal = function() { this.open = true; };
@@ -464,7 +463,10 @@ describe('Add a Meter Host', () => {
     const dialog = page.slice(page.indexOf('<dialog id="add-host-dialog"'), page.indexOf('</dialog>', page.indexOf('<dialog id="add-host-dialog"')));
     assert.match(dialog, /type="password" id="add-host-password"[^>]*autocomplete="off"/);
     assert.match(dialog, /id="add-host-step-password" hidden/);
-    assert.match(dialog, /id="add-host-step-address" hidden/);
+    const first = dialog.slice(dialog.indexOf('id="add-host-step-code"'), dialog.indexOf('id="add-host-step-check"'));
+    assert.ok(first.indexOf('id="add-host-code"') < first.indexOf('id="add-host-address"'), 'the pairing code first, the address beneath it');
+    assert.match(first, /class="btn btn-primary" id="add-host-use-code"/);
+    assert.match(first, /class="btn btn-secondary" id="add-host-find">Connect by address</);
     assert.match(dialog, /id="add-host-step-check" hidden/);
     assert.match(dialog, /id="add-host-port"[^>]*value="8380"/);
     assert.doesNotMatch(dialog, /<script|\son[a-z]+=/i);
@@ -568,9 +570,7 @@ describe('Add a Meter Host', () => {
   it('by address: shows the fingerprint to compare, and asks for no password until the user says it matches', async () => {
     ctl.openAddHost();
     assert.equal(el('port').value, '8380', 'the usual port is filled in');
-    ctl._addHostStep('address');
-    assert.equal(el('step-code').hidden, true);
-    assert.equal(el('step-address').hidden, false);
+    assert.equal(el('step-code').hidden, false, 'the address is asked for beside the code, on the first step');
     await ctl._addHostFind();
     assert.equal(el('status').textContent, 'Type the address of the other computer.');
     assert.deepEqual(main.calls, []);
@@ -579,6 +579,7 @@ describe('Add a Meter Host', () => {
     await ctl._addHostFind();
     assert.deepEqual(main.calls, [['look', '192.168.1.20', 8380]]);
     assert.equal(el('step-check').hidden, false);
+    assert.equal(el('step-code').hidden, true);
     assert.equal(el('step-password').hidden, true, 'no password is asked for yet');
     assert.equal(el('title').textContent, 'Check it is the right computer');
     assert.equal(el('fingerprint').textContent.replace('\n', ':'), PRINT, 'every character of it, in two lines');
@@ -599,12 +600,13 @@ describe('Add a Meter Host', () => {
     assert.equal(el('dialog').open, false);
   });
 
-  it('by address: "They do not match" sends nothing and goes back to the address', async () => {
+  it('by address: "They do not match" sends nothing and goes back to the first step', async () => {
     ctl.openAddHost();
     el('address').value = '192.168.1.20';
     await ctl._addHostFind();
     ctl._addHostNoMatch();
-    assert.equal(el('step-address').hidden, false);
+    assert.equal(el('step-code').hidden, false);
+    assert.equal(el('step-check').hidden, true);
     assert.match(el('status').textContent, /^Nothing was sent\. Something else answered/);
     await ctl._addHostMatch();
     el('password').value = 'x';

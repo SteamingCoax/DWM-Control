@@ -670,8 +670,8 @@
     // accepted by the computer that shows the code's key (lib/core/paired-hosts.js).
 
     const ADD_HOST_IDS = ['dialog', 'title', 'close', 'step-code', 'code', 'use-code', 'step-password', 'about', 'password', 'keep', 'back', 'connect', 'status',
-        'by-address', 'step-address', 'address', 'port', 'find', 'address-back', 'step-check', 'check-about', 'fingerprint', 'no-match', 'match'];
-    const ADD_HOST_STEPS = ['code', 'address', 'check', 'password'];
+        'address', 'port', 'find', 'step-check', 'check-about', 'fingerprint', 'no-match', 'match'];
+    const ADD_HOST_STEPS = ['code', 'check', 'password'];
     const FINGERPRINT_RE = /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/;
 
     P._addHostEls = function() {
@@ -685,9 +685,9 @@
         if (el) el.textContent = text || '';
     };
 
-    // Which step is on show: 'code', or 'address' then 'check' where there is no code,
-    // and 'password' last.
-    P._addHostStep = function(step) {
+    // Which step is on show: 'code' (the pairing code, or an address where there is
+    // none), 'check' after an address, and 'password' last. focusOn names another field.
+    P._addHostStep = function(step, focusOn) {
         const els = this._addHostEls();
         if (!els) return;
         for (const name of ADD_HOST_STEPS) {
@@ -699,7 +699,7 @@
                 : step === 'check' ? 'Check it is the right computer'
                 : 'Add a Meter Host';
         }
-        const focus = { code: els.code, address: els.address, check: els['no-match'], password: els.password }[step];
+        const focus = (focusOn && els[focusOn]) || { code: els.code, check: els['no-match'], password: els.password }[step];
         try { focus?.focus(); } catch (_) { /* not on screen */ }
     };
 
@@ -712,8 +712,6 @@
         on(els['use-code'], 'click', () => this._addHostUseCode());
         on(els.connect, 'click', () => this._addHostConnect());
         on(els.back, 'click', () => { this._addHostForget(); this._addHostSay(''); this._addHostStep('code'); });
-        on(els['by-address'], 'click', () => { this._addHostForget(); this._addHostSay(''); this._addHostStep('address'); });
-        on(els['address-back'], 'click', () => { this._addHostForget(); this._addHostSay(''); this._addHostStep('code'); });
         on(els.find, 'click', () => this._addHostFind());
         on(els.match, 'click', () => this._addHostMatch());
         on(els['no-match'], 'click', () => this._addHostNoMatch());
@@ -836,7 +834,7 @@
 
     P._addHostNoMatch = function() {
         this._addHostForget();
-        this._addHostStep('address');
+        this._addHostStep('code', 'address');
         this._addHostSay('Nothing was sent. Something else answered at that address: check the address, or use a pairing code.');
     };
 

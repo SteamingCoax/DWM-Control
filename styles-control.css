@@ -1817,8 +1817,20 @@
     margin-top: 12px;
 }
 
-.add-host-actions .add-host-other-way {
-    margin-right: auto;
+.add-host-or {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 14px 0 6px;
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+}
+
+.add-host-or::before,
+.add-host-or::after {
+    content: "";
+    flex: 1;
+    border-top: 1px solid var(--border-color);
 }
 
 .add-host-address-row {
