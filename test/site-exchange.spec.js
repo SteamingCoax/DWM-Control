@@ -237,7 +237,7 @@ describe('Sites shared with the Meter Hosts they name', () => {
       local.rename(ID1, 'Renamed here');
       await exchange.settle();
       assert.deepEqual(b.store.list().map((s) => s.name), ['Renamed here']);
-      assert.equal(fs.statSync(path.join(dir, 'sites-made-here.json')).mode & 0o777, 0o600);
+      if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(dir, 'sites-made-here.json')).mode & 0o777, 0o600);
     });
 
     it('cannot fill this computer with Sites, or push out what this window removed', () => {
