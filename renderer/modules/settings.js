@@ -142,6 +142,8 @@
       page.removeAttribute('hidden');
       this._settingsSetBehind(true);
       document.getElementById('settings-button')?.setAttribute('aria-expanded', 'true');
+      // The title bar shows Settings as the place you are, and none of the app's tabs.
+      document.querySelector('.tab-navigation')?.classList?.add('settings-open');
       this._refreshSettingsUpdates();
     }
     if (tab) tab.focus();
@@ -156,6 +158,7 @@
     }
     this._settingsSetBehind(false);
     document.getElementById('settings-button')?.setAttribute('aria-expanded', 'false');
+    document.querySelector('.tab-navigation')?.classList?.remove('settings-open');
     if (wasOpen) this._settingsRestoreFocus();
   };
 
@@ -192,7 +195,7 @@
                         </div>
                     </div>
                     <div class="settings-group">
-                        <div class="settings-group-title">Demo</div>
+                        <div class="settings-group-title">Demo meters</div>
                         <div class="sv-props-field">
                             <label class="sv-props-label" for="general-demo-mode"><input type="checkbox" id="general-demo-mode" aria-describedby="general-demo-mode-help"${this.config?.demoMode === true ? ' checked' : ''}> Demo mode (two simulated meters)</label>
                             <p class="settings-help" id="general-demo-mode-help">A steady meter and a voice-like meter, without hardware.</p>
@@ -207,7 +210,7 @@
     const debugLoggingEnabled = this.config?.globalDebugLoggingEnabled === true;
     const autoStart = this.config?.globalAutoStartPolling !== false;
     return `<div class="settings-group">
-                        <div class="settings-group-title">Meters</div>
+                        <div class="settings-group-title">Readings</div>
                         <div class="sv-props-field">
                             <label class="sv-props-label" for="global-timing-ms">Refresh Rate (ms)</label>
                             <input type="number" id="global-timing-ms" class="sv-props-input"
@@ -221,35 +224,44 @@
                         <div class="sv-props-field">
                             <label class="sv-props-label" for="global-auto-start-polling"><input type="checkbox" id="global-auto-start-polling"${autoStart ? ' checked' : ''}> Start polling automatically when a meter connects</label>
                         </div>
+                    </div>
+                    <div class="settings-group">
+                        <div class="settings-group-title">Board</div>
                         <div class="sv-props-field">
                             <label class="sv-props-label" for="global-board-layout">Board Layout</label>
                             <select id="global-board-layout" class="sv-props-select">
                                 ${BOARD_LAYOUTS.map(([v, t]) => option(v, t, boardLayout)).join('')}
                             </select>
                         </div>
-                        <div class="sv-props-field">
-                            <label class="sv-props-label" for="global-debug-logging"><input type="checkbox" id="global-debug-logging"${debugLoggingEnabled ? ' checked' : ''}> Serial debug logging</label>
-                        </div>
                     </div>
                     <div class="settings-group">
-                        <div class="settings-group-title">Cards</div>
+                        <div class="settings-group-title">Comparison cards</div>
                         <div class="sv-props-field sv-props-field--action">
                             <button type="button" class="btn btn-secondary btn-small" id="add-swr-card-btn">Add SWR / Return Loss Card</button>
                             <button type="button" class="btn btn-secondary btn-small" id="add-gain-card-btn">Add Gain Card</button>
+                        </div>
+                    </div>
+                    <div class="settings-group">
+                        <div class="settings-group-title">Troubleshooting</div>
+                        <div class="sv-props-field">
+                            <label class="sv-props-label" for="global-debug-logging"><input type="checkbox" id="global-debug-logging"${debugLoggingEnabled ? ' checked' : ''}> Serial debug logging</label>
                         </div>
                     </div>`;
   };
 
   P._renderSettingsUpdates = function() {
     return `<div class="settings-group">
-                        <div class="settings-group-title">Updates</div>
-                        <p class="settings-version">Version <span id="settings-app-version">…</span></p>
+                        <div class="settings-group-title">This version</div>
+                        <div class="settings-row settings-row-center">
+                            <p class="settings-version settings-row-grow">Version <span id="settings-app-version">…</span></p>
+                            <button type="button" class="btn btn-secondary btn-small" id="settings-check-updates">Check for updates now</button>
+                        </div>
+                    </div>
+                    <div class="settings-group">
+                        <div class="settings-group-title">Beta updates</div>
                         <div class="sv-props-field">
                             <label class="sv-props-label" for="update-channel-beta"><input type="checkbox" id="update-channel-beta" aria-describedby="update-channel-beta-help"> Accept beta (pre-release) updates</label>
                             <p class="settings-help" id="update-channel-beta-help">Beta builds arrive before the stable release.</p>
-                        </div>
-                        <div class="sv-props-field sv-props-field--action">
-                            <button type="button" class="btn btn-secondary btn-small" id="settings-check-updates">Check for updates now</button>
                         </div>
                     </div>`;
   };

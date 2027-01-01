@@ -31,11 +31,13 @@ function labelFors(markup) {
 }
 
 describe('index.html settings markup', () => {
-  it('has a gear button with an accessible name in the titlebar', () => {
+  it('has Settings in the title bar, named by its own text', () => {
     const btn = findById(html, 'settings-button');
     assert.ok(btn, '#settings-button exists');
     assert.equal(btn.tag.toLowerCase(), 'button');
-    assert.equal(btn.attrs['aria-label'], 'Settings');
+    assert.match(html, /id="settings-button"[^>]*>Settings</);
+    assert.equal(btn.attrs['aria-controls'], 'app-settings-dialog');
+    assert.equal(btn.attrs['aria-expanded'], 'false');
   });
 
   it('no longer carries a static theme select (settings.js renders it)', () => {
@@ -101,8 +103,10 @@ describe('_renderSettingsPanel', () => {
     const swrBtn = findById(out, 'add-swr-card-btn');
     assert.ok(swrBtn, '#add-swr-card-btn in the Control panel');
     assert.equal(swrBtn.tag.toLowerCase(), 'button');
-    assert.match(out, /Cards/);
-    assert.ok(out.indexOf('add-swr-card-btn') > out.indexOf('global-debug-logging'), 'Cards section is at the bottom');
+    const titles = ['Readings', 'Board', 'Comparison cards', 'Troubleshooting'].map((t) => out.indexOf(`<div class="settings-group-title">${t}</div>`));
+    assert.ok(titles.every((at) => at >= 0), 'four titled groups');
+    assert.deepEqual([...titles].sort((a, b) => a - b), titles, 'in that order');
+    assert.ok(out.indexOf('global-debug-logging') > titles[3], 'debug logging is under Troubleshooting');
     const on = makeControlStub({ config: {} })._renderSettingsPanel('control');
     assert.ok('checked' in findById(on, 'global-auto-start-polling').attrs, 'auto-start defaults on');
   });

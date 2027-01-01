@@ -2414,6 +2414,10 @@
     width: 110px;
 }
 
+.app-settings-page .settings-row-port .sv-props-input[type="number"] {
+    width: 100%;
+}
+
 .settings-more {
     margin-top: 6px;
 }
@@ -2471,6 +2475,93 @@
 
 .network-pairing .network-pairing-qr {
     margin: 0;
+}
+
+/* A list or a number is as wide as what it holds, not as the page. */
+.app-settings-page .sv-props-select {
+    width: auto;
+    min-width: 200px;
+    max-width: 320px;
+}
+
+.app-settings-page .sv-props-input[type="number"],
+.app-settings-page #global-timing-ms {
+    width: 120px;
+}
+
+.app-settings-page .settings-group .sv-props-field > .sv-props-label:not(:has(input)) {
+    display: block;
+    margin-bottom: 4px;
+}
+
+/* The pairing code: a click makes it larger. */
+.network-pairing-enlarge {
+    display: block;
+    flex-shrink: 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+    cursor: zoom-in;
+    border-radius: 6px;
+}
+
+.network-pairing-enlarge[aria-expanded="true"] {
+    cursor: zoom-out;
+}
+
+.network-pairing-enlarge:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+}
+
+.network-pairing-enlarge .network-pairing-qr {
+    display: block;
+}
+
+.settings-row--qr-large {
+    flex-direction: column;
+}
+
+.settings-row--qr-large .network-pairing-qr {
+    width: min(360px, 100%);
+}
+
+/* Settings in the title bar: it looks like the app's tabs, and is the one that is lit
+   while the Settings page is shown. */
+.nav-settings {
+    align-self: stretch;
+    padding: var(--space-4, 16px) var(--space-6, 24px);
+    white-space: nowrap;
+    border: none;
+    border-bottom: 3px solid transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: var(--font-size-sm, 0.875rem);
+    font-weight: var(--font-weight-medium, 500);
+    cursor: pointer;
+}
+
+.nav-settings:hover {
+    color: var(--text-primary);
+    background: var(--bg-hover);
+}
+
+.nav-settings:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: -2px;
+}
+
+.tab-navigation.settings-open .tab-button.active {
+    color: var(--text-secondary);
+    border-bottom-color: transparent;
+    background: transparent;
+}
+
+.tab-navigation.settings-open .nav-settings {
+    color: var(--color-primary);
+    border-bottom-color: var(--color-primary);
+    background: var(--color-primary-light);
 }
 
 .settings-link {

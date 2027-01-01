@@ -71,8 +71,10 @@
                     </div>
                     <div class="settings-group network-pairing" id="network-pairing" hidden>
                         <div class="settings-group-title" id="network-pairing-title">Pair a phone or another computer</div>
-                        <div class="settings-row">
-                            <div class="network-pairing-qr" id="network-pairing-qr" role="img" aria-label="Pairing code for the phone app"></div>
+                        <div class="settings-row" id="network-pairing-row">
+                            <button type="button" class="network-pairing-enlarge" id="network-pairing-enlarge" aria-expanded="false" aria-label="Make the pairing code larger" title="Click to make it larger">
+                                <span class="network-pairing-qr" id="network-pairing-qr" role="img" aria-label="Pairing code for the phone app"></span>
+                            </button>
                             <div class="settings-row-grow">
                                 <p class="settings-help" id="network-pairing-help">Scan this with the phone app, or copy the code for another computer. It never holds the password.</p>
                                 <div class="network-inline">
@@ -105,6 +107,20 @@
                         </div>
                     </div>
                 </div>`;
+  };
+
+  // A click on the pairing code makes it large enough to scan from across a desk, and
+  // another click makes it small again.
+  P._networkToggleQr = function() {
+    const button = document.getElementById('network-pairing-enlarge');
+    const row = document.getElementById('network-pairing-row');
+    if (!button) return false;
+    const large = button.getAttribute('aria-expanded') !== 'true';
+    button.setAttribute('aria-expanded', large ? 'true' : 'false');
+    button.setAttribute('aria-label', large ? 'Make the pairing code smaller' : 'Make the pairing code larger');
+    button.setAttribute('title', large ? 'Click to make it smaller' : 'Click to make it larger');
+    row?.classList?.toggle('settings-row--qr-large', large);
+    return large;
   };
 
   // The fingerprint is under More: open that and bring it into view.
@@ -351,6 +367,7 @@
 
     $('network-pairing-copy')?.addEventListener('click', () => this._networkCopyPairingCode());
     $('network-show-fingerprint')?.addEventListener('click', () => this._networkShowFingerprint());
+    $('network-pairing-enlarge')?.addEventListener('click', () => this._networkToggleQr());
     $('network-pairing-code')?.addEventListener('focus', (event) => { try { event.target.select(); } catch (_) { /* nothing to select */ } });
 
     $('network-enabled')?.addEventListener('change', (event) => {

@@ -30,7 +30,10 @@ describe('rendered settings group', () => {
     const controls = [...extractTags(html, 'input'), ...extractTags(html, 'select')].filter((t) => String(t.attrs.id || '').startsWith('a11y-'));
     assert.ok(controls.length >= 16);
     for (const c of controls) assert.ok(labelFors.includes(c.attrs.id), `no label for ${c.attrs.id}`);
-    assert.match(stripTags(html), /Accessibility/);
+    // Four groups, each with a title.
+    for (const title of ['Spoken readouts', 'Voice', 'Tuning tone', 'Keyboard shortcuts']) {
+      assert.ok(html.includes(`<div class="settings-group-title">${title}</div>`), title);
+    }
     assert.match(html, /<details>\s*<summary>Shortcuts<\/summary>/);
   });
 

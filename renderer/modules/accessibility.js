@@ -560,26 +560,36 @@
                             <select class="sv-props-select" id="a11y-${id}">${options.map(([v, t]) => `<option value="${v}"${cfg[key] === v ? ' selected' : ''}>${t}</option>`).join('')}</select>
                         </div>`;
     const voiceOptions = this._a11yVoiceOptionsHtml(cfg.speechVoice);
-    return `<div class="sv-props-section" id="a11y-settings">
-                        <div class="sv-props-title">Accessibility</div>
+    return `<div id="a11y-settings">
+                    <div class="settings-group">
+                        <div class="settings-group-title">Spoken readouts</div>
                         ${check('speech-enabled', 'speechEnabled', 'Spoken readouts')}
                         ${select('speech-mode', 'speechMode', 'Readout mode', [['interval', 'Every N seconds'], ['change', 'When the value changes'], ['manual', 'Only on demand']])}
                         ${num('speech-interval', 'speechIntervalS', 'Interval (seconds)', 1, 60, 1)}
                         ${num('speech-change-pct', 'speechChangePct', 'Change threshold (% of full scale)', 1, 100, 1)}
                         ${select('speech-metric', 'speechMetric', 'Readout metric', [['avg', 'Average'], ['peak', 'PEP (peak envelope)'], ['inst', 'Instantaneous'], ['max', 'Maximum']])}
-                        ${num('speech-rate', 'speechRate', 'Speech rate', 0.5, 2, 0.1)}
+                        ${check('speech-include-name', 'speechIncludeMeterName', 'Say meter name')}
+                        ${check('speech-include-swr', 'speechIncludeSwr', 'Say SWR')}
+                    </div>
+                    <div class="settings-group">
+                        <div class="settings-group-title">Voice</div>
                         <div class="sv-props-field">
                             <label class="sv-props-label" for="a11y-speech-voice">Voice</label>
                             <select class="sv-props-select" id="a11y-speech-voice">${voiceOptions}</select>
                         </div>
-                        ${check('speech-include-name', 'speechIncludeMeterName', 'Say meter name')}
-                        ${check('speech-include-swr', 'speechIncludeSwr', 'Say SWR')}
+                        ${num('speech-rate', 'speechRate', 'Speech rate', 0.5, 2, 0.1)}
+                        ${select('announcements', 'announcements', 'Announcements', [['auto', 'Automatic'], ['live-region', 'Screen reader only'], ['speech', 'Built-in voice only'], ['both', 'Both']])}
+                    </div>
+                    <div class="settings-group">
+                        <div class="settings-group-title">Tuning tone</div>
                         ${check('tone-enabled', 'toneEnabled', 'Tuning tone')}
                         ${num('tone-min-hz', 'toneMinHz', 'Tone at zero (Hz)', 40, 2000, 10)}
                         ${num('tone-max-hz', 'toneMaxHz', 'Tone at full scale (Hz)', 100, 8000, 10)}
                         ${num('tone-volume', 'toneVolume', 'Tone volume', 0, 1, 0.05)}
                         ${select('tone-wave', 'toneWave', 'Tone waveform', [['sine', 'Sine'], ['triangle', 'Triangle'], ['square', 'Square'], ['sawtooth', 'Sawtooth']])}
-                        ${select('announcements', 'announcements', 'Announcements', [['auto', 'Automatic'], ['live-region', 'Screen reader only'], ['speech', 'Built-in voice only'], ['both', 'Both']])}
+                    </div>
+                    <div class="settings-group">
+                        <div class="settings-group-title">Keyboard shortcuts</div>
                         ${check('shortcuts-enabled', 'shortcutsEnabled', 'Keyboard shortcuts')}
                         <details><summary>Shortcuts</summary>
                             <ul>
@@ -594,7 +604,8 @@
                                 <li>1 to 8: select meter</li>
                             </ul>
                         </details>
-                    </div>`;
+                    </div>
+                </div>`;
   };
 
   P._a11yVoiceOptionsHtml = function(selectedUri) {
