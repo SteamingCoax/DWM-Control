@@ -574,7 +574,9 @@
         const connState = record.connectionState || 'available';
         const badgeClass = connState === 'connected' ? 'connected' : (connState === 'disconnected' ? 'disconnected' : (connState === 'not-configured' ? 'not-configured' : 'available'));
         const badgeText  = connState === 'connected' ? 'Connected' : (connState === 'disconnected' ? 'Disconnected' : (connState === 'not-configured' ? 'Not Configured' : (connState === 'updating' ? 'Updating…' : 'Available')));
-        const portLabel = record.portPath || '-';
+        // A Meter of another Meter Host says so, on the card and to a screen reader.
+        const remoteName = record.remoteHost ? this.escapeHtml(this._pairedHostName?.(record.remoteHost) || 'another Meter Host') : '';
+        const portLabel = remoteName ? `On ${remoteName}` : this.escapeHtml(record.portPath || '-');
         const nameLabel = this.escapeHtml(record.friendlyName || 'DWM V2');
         const keyAttr = this.escapeHtml(record.key);
         const uidLabel = record.apiUid || record.fallbackUid || '-';
@@ -610,16 +612,17 @@
         ];
 
         return `
-<div class="meter-card" data-meter-key="${keyAttr}" id="meter-card-${sid}" draggable="true" role="region" aria-label="Meter ${nameLabel}">
+<div class="meter-card${remoteName ? ' meter-card-remote' : ''}" data-meter-key="${keyAttr}" id="meter-card-${sid}" draggable="true" role="region" aria-label="Meter ${nameLabel}${remoteName ? `, remote, on ${remoteName}` : ''}">
   <div class="meter-card-header">
     <span class="meter-drag-handle" title="Drag to reorder" aria-hidden="true">&#8942;</span>
     <div class="meter-card-identity" role="heading" aria-level="3">
-      <span class="meter-card-name meter-name-editable" id="meter-${sid}-header-name" title="Click to rename">${nameLabel}</span>
+      <span class="meter-card-name meter-name-editable" id="meter-${sid}-header-name" title="Click to rename">${nameLabel}</span>${remoteName ? `
+      <span class="meter-remote-badge" title="This meter is connected to another computer, the Meter Host named ${remoteName}">Remote · ${remoteName}</span>` : ''}
     </div>
     <div class="meter-card-header-right">
       <button id="meter-${sid}-connect-btn" class="btn btn-small meter-connect-btn meter-connect-btn-${connState}" data-meter-action="${isConnected ? 'disconnect' : 'connect'}"${connState === 'updating' ? ' disabled' : ''}>${badgeText}</button>
-      <button id="meter-${sid}-fw-btn" class="btn btn-secondary btn-small meter-fw-btn" data-meter-action="check-updates" ${!isConnected ? 'disabled' : ''}>Check Updates</button>
-      <button class="btn btn-secondary btn-small" data-meter-action="identify-meter" ${!isConnected ? 'disabled' : ''}>Identify</button>
+${remoteName ? '' : `      <button id="meter-${sid}-fw-btn" class="btn btn-secondary btn-small meter-fw-btn" data-meter-action="check-updates" ${!isConnected ? 'disabled' : ''}>Check Updates</button>
+`}      <button class="btn btn-secondary btn-small" data-meter-action="identify-meter" ${!isConnected ? 'disabled' : ''}>Identify</button>
       <button class="btn btn-secondary btn-small meter-settings-btn" data-meter-action="toggle-cfg" title="Meter configuration" aria-label="Meter configuration" aria-expanded="false">Config</button>
     </div>
   </div>

@@ -209,6 +209,7 @@ const RENDERER_SCRIPTS = [
   'renderer/modules/settings.js',
   'renderer/modules/network.js',
   'renderer/modules/host-meters.js',
+  'renderer/modules/paired-hosts.js',
   'renderer/modules/firmware.js',
   'renderer/modules/site-view-components.js',
   'renderer/modules/site-view.js',

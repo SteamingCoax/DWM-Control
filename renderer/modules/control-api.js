@@ -74,6 +74,10 @@
     // switch): this window opens the port alongside the host the first time.
     DWMControl.prototype.sendRawMeterCommand = async function(key) {
         const record = this.meterRegistry.get(key);
+        if (record?.remoteHost) {
+            this.setMeterStatus(key, 'Raw commands are not available for a meter on another Meter Host yet.', 'warning');
+            return;
+        }
         if (record?.isHostedDemo) {
             this.setMeterStatus(key, 'Raw commands are not available on the host\'s demo meters.', 'warning');
             return;
@@ -153,6 +157,10 @@
     DWMControl.prototype._enterDfuByHand = async function(key, toFirmwareTab) {
         const record = this.meterRegistry.get(key);
         if (!record) return;
+        if (record.remoteHost) {
+            this.setMeterStatus(key, 'Firmware is updated on the computer the meter is connected to.', 'warning');
+            return;
+        }
         const next = toFirmwareTab ? 'You will then be taken to the Firmware Upload tab.' : 'Switch to the Firmware tab to upload.';
         if (!window.confirm(`Enter DFU mode on ${record.friendlyName || record.portPath}?\n\nThe device will reboot into firmware update mode. ${next}`)) return;
         const statusEl = document.getElementById(`meter-${this.meterSafeId(key)}-sys-status`);
@@ -327,6 +335,7 @@
 
     DWMControl.prototype.checkFirmwareUpdate = async function(key) {
         const record = this.meterRegistry.get(key);
+        if (record?.remoteHost) return; // updated on the computer the meter is connected to
         if (!record || record.connectionState !== 'connected' || !record.state) {
             this.setMeterStatus(key, 'Connect to this meter before checking for updates.', 'warning');
             return;
@@ -501,6 +510,7 @@
 
     DWMControl.prototype.runInlineFirmwareUpdate = async function(key) {
         const record = this.meterRegistry.get(key);
+        if (record?.remoteHost) return;
         const fw = record?.state?.fwUpdate;
         if (!record || !fw || !fw.version) return;
         if (fw.stage !== 'available' && fw.stage !== 'error') return; // running or not checked: ignore

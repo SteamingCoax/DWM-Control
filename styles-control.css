@@ -2929,3 +2929,56 @@
     cursor: progress;
 }
 
+
+/* A Meter of another Meter Host (renderer/modules/paired-hosts.js): marked on the card's
+   edge and by name, so it is never taken for one connected to this computer. */
+.meter-card.meter-card-remote {
+    border-left: 4px solid var(--accent-primary);
+}
+
+.meter-remote-badge {
+    display: inline-block;
+    margin-left: 8px;
+    padding: 1px 8px;
+    border: 1px solid var(--accent-primary);
+    border-radius: 10px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--accent-primary);
+    white-space: nowrap;
+    vertical-align: middle;
+}
+
+/* Settings › Network › Other Meter Hosts */
+.paired-hosts-list {
+    list-style: none;
+    margin: 8px 0;
+    padding: 0;
+}
+
+.paired-host {
+    padding: 6px 0;
+    border-bottom: 1px solid var(--border-color, rgba(128, 128, 128, 0.3));
+}
+
+.paired-host-line {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.paired-host-name {
+    font-weight: 600;
+}
+
+.paired-host-state {
+    flex: 1;
+    font-size: 12px;
+    color: var(--text-secondary, var(--text-primary));
+}
+
+.paired-host-none {
+    font-size: 12px;
+    color: var(--text-secondary, var(--text-primary));
+}
