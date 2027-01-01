@@ -519,17 +519,28 @@ describe('the Control tab grouped by Site and Meter Host', () => {
     assert.deepEqual(shape(), ['- Tower (0 meters)']);
   });
 
-  it('draws names as text, and shows a Meter Host a Site names that is not paired here', async () => {
+  it('draws names as text, and leaves out a Meter Host a Site names that is not paired here', async () => {
     main.hosts = [{ ...link(HOST, { name: '<b>T</b>' }), meters: [], history: {} }];
     main.sites = [site('<i>S</i>', HOST), { ...site('Elsewhere', 'Q'.repeat(43)), hosts: [{ k: 'Q'.repeat(43), p: 1, a: ['x'], n: '<u>Barn</u>' }] }];
     await ctl.setupPairedHosts();
     const sections = ctl._boardSections();
-    assert.deepEqual(sections.map((s) => s.title), ['<i>S</i>', '<b>T</b>', 'Elsewhere', '<u>Barn</u>', 'Not in a site', 'This computer']);
-    assert.equal(sections.find((s) => s.title === '<u>Barn</u>').detail, 'Not paired on this computer');
-    assert.doesNotMatch(sections.map((s) => ctl._boardSectionHtml(s)).join(''), /<u>/);
+    // Neither that Meter Host nor a Site that has only it: nothing can be done with it here.
+    assert.deepEqual(sections.map((s) => s.title), ['<i>S</i>', '<b>T</b>', 'Not in a site', 'This computer']);
     const html = sections.map((s) => ctl._boardSectionHtml(s)).join('');
     assert.doesNotMatch(html, /<b>|<i>/);
     assert.match(html, /&lt;i&gt;S&lt;\/i&gt;/);
+  });
+});
+
+describe('the Control tab with only Sites of Meter Hosts that are not paired here', () => {
+  const site = (name, ...pins) => ({ id: `${name}-ID`, name, rev: 1, at: 1, hosts: pins.map((k) => ({ k, p: 1, a: ['x'], n: 'Barn' })), others: [], items: [] });
+
+  it('is the board as it always was', async () => {
+    main.hosts = [];
+    main.self = null;
+    main.sites = [site('Elsewhere', 'Q'.repeat(43))];
+    await ctl.setupPairedHosts();
+    assert.equal(ctl._boardSections(), null);
   });
 });
 
@@ -661,6 +672,18 @@ describe('comparisons kept in a Site', () => {
     ctl.config.swrCards[0].fwdMetric = 'peak';
     emit({ type: 'sites', success: true, self: main.self, sites: [site([item(ITEM, { k: HOST, m: 'port:b' }, { k: SELF, m: LOCAL })])] });
     assert.deepEqual([ctl.config.swrCards[0].fwdKey, ctl.config.swrCards[0].refKey, ctl.config.swrCards[0].fwdMetric], [remoteKey('port:b'), LOCAL, 'peak']);
+  });
+
+  it('makes no card for Meters of a Meter Host that is not paired here, until it is paired', async () => {
+    const OTHER = 'Q'.repeat(43);
+    const items = [item(ITEM, { k: HOST, m: 'port:a' }, { k: OTHER, m: 'port:z' })];
+    emit({ type: 'sites', success: true, self: main.self, sites: [site(items, [HOST, OTHER])] });
+    assert.deepEqual(ctl.config.swrCards, []);
+    assert.deepEqual(shape().filter((line) => /^[#-]/.test(line)), ['# Hilltop', '- Tower', '# Not in a site', '- This computer']);
+    main.sites = [site(items, [HOST, OTHER])];
+    main.hosts.push({ ...link(OTHER, { name: 'Barn' }), meters: [], history: {} });
+    await ctl._pairedSubscribe(); // what the window does when told of a Meter Host it does not know
+    assert.deepEqual(ctl.config.swrCards.map((cfg) => cfg.id), [`swr-site-${ITEM}`]);
   });
 
   it('removes the card when the comparison was removed elsewhere, and with its Site when the Site made it', () => {

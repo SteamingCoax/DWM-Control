@@ -388,19 +388,20 @@
             const n = records.filter(r => (r.remoteHost || null) === hostId).length;
             return `${n} ${n === 1 ? 'meter' : 'meters'}`;
         };
-        const section = (keyPin, named = null) => {
+        const section = (keyPin) => {
             if (self && keyPin === self.id) return { id: 'host:self', kind: 'host', host: null, title: 'This computer', remote: false, detail: `Meter Host · ${count(null)}` };
             const link = this.pairedHosts?.get(keyPin);
-            // A Meter Host the Site names that this computer is not paired with: shown, so
-            // the Site reads the same everywhere, and it says what is missing.
-            if (!link) return named ? { id: `host:${keyPin}`, kind: 'host', host: keyPin, title: named.n, remote: true, detail: 'Not paired on this computer' } : null;
+            // A Meter Host a Site names that this computer is not paired with is not on
+            // the board: nothing can be done with it here. It is listed in Settings ›
+            // Network › Other Meter Hosts, which is where it is paired.
+            if (!link) return null;
             const state = link.state === 'connected' ? count(keyPin) : (link.error || STATE_TEXT[link.state] || link.state);
             return { id: `host:${keyPin}`, kind: 'host', host: keyPin, title: link.name, remote: true, detail: state };
         };
         const out = [];
         const placed = new Set();
         for (const site of sites) {
-            const members = site.hosts.map(h => section(h.k, h)).filter(Boolean);
+            const members = site.hosts.map(h => section(h.k)).filter(Boolean);
             if (!members.length) continue;
             out.push({ id: `site:${site.id}`, kind: 'site', title: site.name });
             for (const member of members) { out.push(member); placed.add(member.id); }
@@ -412,6 +413,8 @@
             else if (records.some(r => !r.remoteHost)) rest.push({ id: 'host:self', kind: 'host', host: null, title: 'This computer', remote: false, detail: count(null) });
         }
         for (const link of paired) if (!placed.has(`host:${link.id}`)) rest.push(section(link.id));
+        // Only Sites of Meter Hosts that are not paired here: the board as it always was.
+        if (!out.length && !paired.length) return null;
         if (rest.length && out.length) out.push({ id: 'site:none', kind: 'site', title: 'Not in a site' });
         return out.concat(rest);
     };
@@ -494,6 +497,7 @@
         if (!Array.isArray(this._sites) || !this.config) return;
         for (const { list } of COMPARISONS) if (!Array.isArray(this.config[list])) this.config[list] = [];
         const seen = new Set(); // "<kind>:<item id>"
+        const reachable = (keyPin) => Boolean((this._selfHost && this._selfHost.id === keyPin) || this.pairedHosts?.has(keyPin));
         let changed = false;
         // One limit for all kinds together: a Site cannot fill the board with either.
         let fromSites = COMPARISONS.reduce((n, { kind, list }) => n + this.config[list].filter(cfg => cfg.item || madeFromSite(kind, cfg)).length, 0);
@@ -507,6 +511,10 @@
                 const secondKey = this._siteKeyFor(item.second);
                 const cfg = cards.find(entry => entry.item && entry.item.id === item.id);
                 if (!cfg) {
+                    // No card for Meters of a Meter Host that is not paired here: it would
+                    // have nothing to show. It is made once that Meter Host is paired (the
+                    // window reads the Sites again whenever its list of Meter Hosts changes).
+                    if (!reachable(item.first.k) || !reachable(item.second.k)) continue;
                     if (fromSites >= MAX_SITE_CARDS) continue;
                     fromSites += 1;
                     const id = `${type.kind}-site-${item.id}`;
