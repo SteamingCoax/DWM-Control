@@ -453,7 +453,17 @@
         } catch (_) { res = null; }
         this.saveConfig?.();
         if (res) this._pairedTakeSites(res);
-        this._hostDrawBoard?.(); // it is drawn in its Site now, or no longer
+        this._boardRedrawWhenFree(); // it is drawn in its Site now, or no longer
+    };
+
+    // The board is not redrawn while one of its lists is being used, which is just when a
+    // card's Meters are chosen: try again until it was.
+    P._boardRedrawWhenFree = function(tries = 20) {
+        clearTimeout(this._boardFreeTimer);
+        this.refreshMeterBoard?.();
+        if (tries <= 0 || Date.now() >= (Number(this._boardInteractionLockUntil) || 0)) return;
+        this._boardFreeTimer = setTimeout(() => this._boardRedrawWhenFree(tries - 1), 500);
+        this._boardFreeTimer.unref?.();
     };
 
     // The user removed a card that a Site keeps: it leaves the Site, for everyone.
