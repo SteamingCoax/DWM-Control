@@ -256,7 +256,11 @@ describe('a Meter Host that cannot be trusted with the window', () => {
   it('is asked for the whole picture once at a time, however often it says it has forgotten this viewer', async () => {
     let asked = 0;
     let release;
-    const script = { answer: () => { asked += 1; return asked === 1 ? { success: true, meters: [], history: {} } : new Promise((r) => { release = () => r({ success: true, meters: [], history: {} }); }); } };
+    const script = { answer: (channel) => {
+      if (channel !== 'meters-subscribe') return { success: true, sites: [] };
+      asked += 1;
+      return asked === 1 ? { success: true, meters: [], history: {} } : new Promise((r) => { release = () => r({ success: true, meters: [], history: {} }); });
+    } };
     const { events } = lyingHost(script);
     await waitFor(() => events.some((e) => e.type === 'meters'));
     for (let i = 0; i < 90; i += 1) script.say('remote-ready', { epoch: `e${i + 2}`, permissions: {} });
@@ -347,5 +351,77 @@ describe('Meters of other Meter Hosts stay with this window', () => {
 
   it('need nothing from Electron', () => {
     for (const file of ['lib/core/host-links.js', 'lib/core/host-data.js']) assert.doesNotMatch(read(file), /require\('electron'\)|console\./, file);
+  });
+});
+
+describe('the Sites a paired Meter Host keeps', () => {
+  const { HostLinks: Links } = require('../lib/core/host-links');
+  const HOSTPIN = 'S'.repeat(43);
+  const ID = '11111111-1111-4111-8111-111111111111';
+  const kept = { id: ID, name: 'Hilltop', rev: 2, at: 2000, hosts: [{ k: HOSTPIN, p: 8380, a: ['10.0.0.5'], n: 'Shack' }], others: [], items: [] };
+
+  function start(permissions, answers = {}) {
+    const calls = [];
+    const paired = { list: () => ({ hosts: [{ id: HOSTPIN, name: 'Shack' }] }), get: () => ({ keyPin: HOSTPIN, port: 1, addresses: ['10.0.0.1'], name: 'Shack' }), passwordFor: () => 'pw', passwordRefused() {} };
+    const script = {};
+    const hostClient = { signInToHost: async (_host, _password, options) => {
+      script.options = options;
+      return {
+        close() {},
+        openEvents: async ({ onEvent }) => {
+          script.say = (event, payload) => onEvent({ id: 1, event, data: payload });
+          setImmediate(() => onEvent({ id: 1, event: 'remote-ready', data: { epoch: 'e1', permissions } }));
+          return { close() {} };
+        },
+        call: async (channel, arg) => {
+          calls.push([channel, arg]);
+          if (channel === 'meters-subscribe') return { success: true, meters: [], history: {} };
+          if (channel === 'sites-list') return { success: true, sites: [kept, { id: 'bad' }] };
+          return answers[channel];
+        },
+      };
+    } };
+    const links = new Links({ paired, hostClient, retryMs: [5] });
+    const said = [];
+    links.on('sites', (payload) => said.push(payload));
+    links.start();
+    return { links, calls, said, script };
+  }
+  const until = async (check) => { for (let i = 0; i < 200 && !check(); i += 1) await new Promise((r) => setTimeout(r, 5)); assert.ok(check()); };
+
+  it('are asked for after connecting and followed as they change, each checked', async () => {
+    const { links, said, script } = start({ sites: true });
+    await until(() => said.length === 1);
+    assert.deepEqual(said[0], { host: HOSTPIN, sites: [kept] });
+    assert.ok(script.options.maxBytesFor['sites-list'] <= 1024 * 1024);
+    script.say('sites-event', { type: 'sites', sites: [{ ...kept, name: 'Renamed', rev: 3, password: 'x' }] });
+    assert.deepEqual(said[1].sites, [{ ...kept, name: 'Renamed', rev: 3 }]);
+    script.say('sites-event', { type: 'other', sites: [kept] });
+    assert.equal(said.length, 2);
+    links.stop();
+  });
+
+  it('are handed over only where the "Change sites" switch is on', async () => {
+    const off = start({ sites: false });
+    await until(() => off.said.length === 1);
+    assert.deepEqual(off.links.sitePeers(), []);
+    assert.equal((await off.links.links.get(HOSTPIN).siteSend(kept)).success, false);
+    assert.ok(!off.calls.some(([channel]) => channel === 'site-put'));
+    off.links.stop();
+
+    const on = start({ sites: true }, { 'site-put': { success: true, site: kept }, 'site-remove': { success: false, code: 'STALE', site: { ...kept, rev: 7, extra: '<b>' } } });
+    await until(() => on.said.length === 1);
+    const [peer] = on.links.sitePeers();
+    assert.equal(peer.id, HOSTPIN);
+    assert.deepEqual(await peer.send(kept), { success: true });
+    assert.deepEqual(on.calls.at(-1), ['site-put', { site: kept }]);
+    assert.deepEqual(await peer.send({ id: ID, rev: 3, at: 3000, removed: true }), { success: false, site: { ...kept, rev: 7 } });
+    assert.deepEqual(on.calls.at(-1), ['site-remove', { id: ID, rev: 3, at: 3000 }]);
+    on.links.stop();
+  });
+
+  it('cannot be sent through the window\'s requests', () => {
+    const { REQUESTS } = require('../lib/core/host-links');
+    assert.deepEqual(Object.keys(REQUESTS).filter((name) => /site/.test(name)), []);
   });
 });
