@@ -103,6 +103,7 @@
     P._pairedSyncMeters = function(id, meters, history) {
         for (const record of this._pairedRecords(id)) record.hostLinkDown = null;
         this._hostSyncMeters(meters, history || {}, id);
+        this._pairedRenderList(); // its count of meters
     };
 
     P._pairedOnEvent = function(event) {
