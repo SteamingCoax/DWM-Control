@@ -715,7 +715,7 @@ ipcMain.handle('select-hex-file', async () => {
 
 ipcMain.handle('sv-save-file', async (_event, { defaultName, content, filterName, ext }) => {
   const result = await dialog.showSaveDialog(mainWindow, {
-    title: 'Save Site View',
+    title: 'Save Schematic',
     defaultPath: path.join(os.homedir(), defaultName),
     filters: [{ name: filterName, extensions: [ext] }],
   });
@@ -731,7 +731,7 @@ ipcMain.handle('sv-save-file', async (_event, { defaultName, content, filterName
 
 ipcMain.handle('sv-load-file', async (_event, { filterName, ext }) => {
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: 'Load Site View',
+    title: 'Load Schematic',
     filters: [{ name: filterName, extensions: [ext] }],
     properties: ['openFile'],
   });
@@ -778,7 +778,7 @@ ipcMain.handle('sv-ws-export-file', async (_event, { id, name }) => {
     const result = await dialog.showSaveDialog(mainWindow, {
       title: 'Export Workspace',
       defaultPath: path.join(os.homedir(), (name || 'workspace') + '.svws'),
-      filters: [{ name: 'Site View Workspace', extensions: ['svws'] }],
+      filters: [{ name: 'Schematic Workspace', extensions: ['svws'] }],
     });
     if (result.canceled || !result.filePath) return { canceled: true };
     fs.writeFileSync(result.filePath, JSON.stringify(data), 'utf8');
@@ -792,7 +792,7 @@ ipcMain.handle('sv-ws-export-file', async (_event, { id, name }) => {
 ipcMain.handle('sv-ws-import-file', async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
     title: 'Import Workspace',
-    filters: [{ name: 'Site View Workspace', extensions: ['svws'] }],
+    filters: [{ name: 'Schematic Workspace', extensions: ['svws'] }],
     properties: ['openFile'],
   });
   if (result.canceled || !result.filePaths.length) return { canceled: true };

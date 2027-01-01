@@ -22,7 +22,7 @@ _Avoid_: Linking, registering, adding a device
 
 **Site**:
 A place as a phone or the desktop app shows it: the Meter Hosts that belong together there, and what compares their Meters. The Meter Hosts it names keep it, so every phone paired with one of them shows the same Site.
-_Avoid_: Group, station, workspace; Site View (the desktop's schematic editor, a different thing)
+_Avoid_: Group, station, workspace; Site View (the old name of the desktop's Schematic tab, a different thing)
 
 **Remote-control switch**:
 A setting on a Meter Host that decides whether devices other than the Meter Host itself may perform one kind of action on its Meters.

@@ -33,7 +33,7 @@ Two meters attached, ideally one on protocol 1 firmware and one on protocol 2.
 - [ ] Unplug one meter: its card goes, the other keeps updating.
       Plug it back in: it reconnects on the same device key and updates resume.
 - [ ] History view draws and follows live values.
-- [ ] Site View: the example workspace loads, a meter card bound to a live meter
+- [ ] Schematic: the example workspace loads, a meter card bound to a live meter
       updates, save and reload of a workspace round-trips.
 - [ ] Firmware tab: Refresh with no meter in DFU mode reports "No DFU devices found"
       without errors.

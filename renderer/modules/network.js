@@ -16,7 +16,7 @@
     ['meterRestart', 'Restart meters', 'Reboot a meter from the browser.'],
     ['firmware', 'Update firmware', 'Put a meter into update mode and flash firmware.'],
     ['files', 'Save workspaces and logs',
-      'Save, rename or delete Site View workspaces and write data logs on this computer.'],
+      'Save, rename or delete Schematic workspaces and write data logs on this computer.'],
     ['sites', 'Change sites',
       'Add, change or remove the sites the iPhone and iPad app keeps on this computer for everyone paired with it.'],
     ['rawCommands', 'Send raw commands',

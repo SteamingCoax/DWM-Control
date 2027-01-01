@@ -97,7 +97,7 @@ DWM Control can serve its own interface to browsers on the same network, so a ph
 | Change meter settings | Range, element, statistics reset, meter name, save to the meter |
 | Restart a meter | The restart command |
 | Update firmware | Firmware upload and entering update mode |
-| Save workspaces and logs | Site View workspaces and stream logs written on the host |
+| Save workspaces and logs | Schematic workspaces and stream logs written on the host |
 | Change sites | The sites the iPhone and iPad app keeps on the host for everyone paired with it |
 | Send raw commands | Anything else sent to a meter |
 | Allow everything | All of the above |
