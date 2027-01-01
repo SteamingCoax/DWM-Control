@@ -275,13 +275,20 @@
         // Settings dialog (renderer/modules/settings.js). "Add SWR / Return Loss Card" is in
         // the Edit menu (menu-add-swr-card) and in Settings > Control > Cards; "Add Gain Card"
         // is in Settings only.
+        // Only this computer's own window can pair with another Meter Host.
+        const canAddHost = typeof this._pairedAvailable === 'function' && this._pairedAvailable();
         panel.innerHTML = `
             <div class="meter-page-shell" id="meter-page-shell">
                 <div class="meter-page-main">
+                    <div class="meter-board-bar" id="meter-board-bar"${canAddHost ? '' : ' hidden'}>
+                        <button type="button" class="btn btn-secondary btn-small" id="board-add-host">+ Add a Meter Host</button>
+                    </div>
                     <div class="meter-board" id="meter-board">
                         <div class="meter-board-empty" id="meter-board-empty">
                             <p>No DWM meters detected.</p>
                             <p class="muted">Connect a DWM V2 via USB — the board will populate automatically.</p>
+                            <p class="muted"${canAddHost ? '' : ' hidden'}>Or show the meters of another computer running DWM Control:</p>
+                            <p${canAddHost ? '' : ' hidden'}><button type="button" class="btn btn-primary" id="board-empty-add-host">Add a Meter Host</button></p>
                             <p class="muted">To add an SWR / Return Loss card, use the Edit menu or Settings › Control. To add a Gain card, use Settings › Control.</p>
                         </div>
                     </div>
@@ -289,6 +296,9 @@
             </div>
         `;
 
+        for (const id of ['board-add-host', 'board-empty-add-host']) {
+            document.getElementById(id)?.addEventListener('click', () => this.openAddHost?.());
+        }
         this._applyBoardLayout(boardLayout, false);
         this._initDragDrop();
         this._setupCanvasResizeObserver();

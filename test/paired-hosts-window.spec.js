@@ -407,46 +407,11 @@ describe('Settings › Network › Other Meter Hosts', () => {
     await ctl.setupPairedHosts();
   });
 
-  it('is drawn with no inline script, and only in this computer\'s own window', () => {
+  it('is drawn with no inline script, and sends pairing to the dialog', () => {
     const html = ctl._renderPairedHosts();
-    assert.match(html, /id="paired-host-code"/);
-    assert.match(html, /type="password" id="paired-host-password"[^>]*autocomplete="off"/);
+    assert.match(html, /id="paired-host-open-add"[^>]*>Add a Meter Host…</);
+    assert.doesNotMatch(html, /type="password"/, 'no password is typed in Settings any more');
     assert.doesNotMatch(html, /<script|\son[a-z]+=/i);
-  });
-
-  it('pairs with the code and password, and does not keep the password in the page', async () => {
-    el('paired-host-code').value = '  dwmcontrol://pair?v=1&k=x  ';
-    el('paired-host-password').value = 'their-password';
-    main.saved = [{ id: HOST, name: 'Tower', password: 'kept' }];
-    await ctl._pairedAdd();
-    assert.deepEqual(main.calls, [['add', 'dwmcontrol://pair?v=1&k=x', 'their-password']]);
-    assert.equal(el('paired-host-password').value, '');
-    assert.equal(el('paired-host-code').value, '');
-    assert.match(el('paired-hosts-status').textContent, /Paired with Tower/);
-    assert.match(el('paired-hosts-list').innerHTML, /Tower/);
-  });
-
-  it('says plainly why pairing failed, and still clears the password', async () => {
-    el('paired-host-code').value = 'code';
-    el('paired-host-password').value = 'wrong';
-    main.answers.add = { success: false, code: 'WRONG_PASSWORD', error: 'That is not the Meter Host\'s password.' };
-    await ctl._pairedAdd();
-    assert.equal(el('paired-hosts-status').textContent, 'That is not the Meter Host\'s password.');
-    assert.equal(el('paired-host-password').value, '');
-    assert.equal(el('paired-host-code').value, 'code', 'the code stays for another try');
-
-    el('paired-host-password').value = 'again';
-    main.answers.add = { success: false, code: 'TOO_MANY_ATTEMPTS', error: 'x', retryAfter: 41.2 };
-    await ctl._pairedAdd();
-    assert.match(el('paired-hosts-status').textContent, /wait 42 seconds/);
-
-    main.calls.length = 0;
-    el('paired-host-password').value = '';
-    await ctl._pairedAdd();
-    el('paired-host-code').value = '';
-    el('paired-host-password').value = 'pw';
-    await ctl._pairedAdd();
-    assert.deepEqual(main.calls, [], 'nothing is sent without both');
   });
 
   it('lists each Meter Host with its state, and asks for a password only when one is needed', async () => {
@@ -462,14 +427,140 @@ describe('Settings › Network › Other Meter Hosts', () => {
     assert.match(html, /Connected · 0 meters/);
     assert.match(html, /Type this Meter Host&#39;s password to connect\./);
     assert.equal(html.match(/data-paired-password/g).length, 1);
-    assert.match(el('paired-host-password-help').textContent, /keychain, so it is asked for once/);
-
-    main.canKeep = false;
-    await ctl._refreshPairedHosts();
-    assert.match(el('paired-host-password-help').textContent, /no keychain/);
     main.saved = [];
     await ctl._refreshPairedHosts();
     assert.match(el('paired-hosts-list').innerHTML, /None yet/);
+  });
+});
+
+describe('Add a Meter Host', () => {
+  let els;
+  const el = (name) => els[name === 'dialog' ? 'add-host-dialog' : `add-host-${name}`];
+  beforeEach(async () => {
+    els = {};
+    for (const name of ['dialog', 'title', 'close', 'step-code', 'code', 'use-code', 'step-password', 'about', 'password', 'keep', 'back', 'connect', 'status']) {
+      const id = name === 'dialog' ? 'add-host-dialog' : `add-host-${name}`;
+      els[id] = makeElement(id);
+    }
+    el('step-password').hidden = true;
+    el('dialog').open = false;
+    el('dialog').showModal = function() { this.open = true; };
+    el('dialog').close = function() { this.open = false; };
+    document.getElementById = (id) => els[id] || null;
+    const heard = (name, fallback) => async (...args) => { main.calls.push([name, ...args]); return main.answers[name] || fallback(); };
+    globalThis.window.electronAPI.pairedHostReadCode = heard('read', () => ({ success: true, id: HOST, name: 'Tower', known: false }));
+    await ctl.setupPairedHosts();
+  });
+
+  it('is in the page with no inline script, and is offered on the Control tab', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const page = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+    const dialog = page.slice(page.indexOf('<dialog id="add-host-dialog"'), page.indexOf('</dialog>', page.indexOf('<dialog id="add-host-dialog"')));
+    assert.match(dialog, /type="password" id="add-host-password"[^>]*autocomplete="off"/);
+    assert.match(dialog, /id="add-host-step-password" hidden/);
+    assert.doesNotMatch(dialog, /<script|\son[a-z]+=/i);
+    const control = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'modules', 'control.js'), 'utf8');
+    assert.match(control, /id="board-add-host">\+ Add a Meter Host</);
+    assert.match(control, /id="meter-board-bar"\$\{canAddHost \? '' : ' hidden'\}/);
+  });
+
+  it('asks for the code first and names the computer, with nothing sent to it', async () => {
+    assert.equal(ctl.openAddHost(), true);
+    assert.equal(el('dialog').open, true);
+    assert.equal(el('step-code').hidden, false);
+    await ctl._addHostUseCode();
+    assert.equal(el('status').textContent, 'Paste the pairing code from the other computer.');
+    assert.deepEqual(main.calls, []);
+
+    el('code').value = '  dwmcontrol://pair?v=1&k=x  ';
+    await ctl._addHostUseCode();
+    assert.deepEqual(main.calls, [['read', 'dwmcontrol://pair?v=1&k=x']], 'only the code is read');
+    assert.equal(el('step-code').hidden, true);
+    assert.equal(el('step-password').hidden, false);
+    assert.equal(el('title').textContent, 'Connect to Tower');
+    assert.equal(el('connect').textContent, 'Connect to Tower');
+    assert.match(el('about').textContent, /set on Tower\. It is sent only to the computer this code belongs to/);
+    assert.match(el('keep').textContent, /kept in this computer's keychain/);
+  });
+
+  it('says what is wrong with a code, and stays on the first step', async () => {
+    ctl.openAddHost();
+    el('code').value = 'hello';
+    main.answers.read = { success: false, code: 'NOT_A_CODE', error: 'That is not a pairing code.' };
+    await ctl._addHostUseCode();
+    assert.equal(el('status').textContent, 'That is not a pairing code.');
+    assert.equal(el('step-password').hidden, true);
+    await ctl._addHostConnect();
+    assert.deepEqual(main.calls, [['read', 'hello']], 'no password can be sent before a code is read');
+  });
+
+  it('says so when the computer is already paired, or there is no keychain', async () => {
+    ctl.openAddHost();
+    el('code').value = 'code';
+    main.answers.read = { success: true, id: HOST, name: '<b>Hilltop</b>', known: true };
+    main.canKeep = false;
+    await ctl._addHostUseCode();
+    assert.match(el('about').textContent, /^<b>Hilltop<\/b> is already paired with this computer/);
+    assert.equal(el('about').innerHTML, '', 'a name is written as text');
+    assert.match(el('keep').textContent, /no keychain/);
+  });
+
+  it('connects with the password, closes, and keeps the password out of the page', async () => {
+    ctl.openAddHost();
+    el('code').value = 'code';
+    await ctl._addHostUseCode();
+    await ctl._addHostConnect();
+    assert.equal(el('status').textContent, 'Type that computer\'s network password.');
+    el('password').value = 'their-password';
+    main.calls.length = 0;
+    await ctl._addHostConnect();
+    assert.deepEqual(main.calls, [['add', 'code', 'their-password']]);
+    assert.equal(el('password').value, '');
+    assert.equal(el('dialog').open, false);
+    assert.match(seen.output.at(-1), /Connected to Tower/);
+  });
+
+  it('says plainly why connecting failed, clears the password, and stays for another try', async () => {
+    ctl.openAddHost();
+    el('code').value = 'code';
+    await ctl._addHostUseCode();
+    el('password').value = 'wrong';
+    main.answers.add = { success: false, code: 'WRONG_PASSWORD', error: 'Incorrect password.' };
+    await ctl._addHostConnect();
+    assert.equal(el('status').textContent, 'Incorrect password.');
+    assert.equal(el('password').value, '');
+    assert.equal(el('dialog').open, true);
+    assert.equal(el('step-password').hidden, false);
+
+    el('password').value = 'again';
+    main.answers.add = { success: false, code: 'TOO_MANY_ATTEMPTS', error: 'x', retryAfter: 41.2 };
+    await ctl._addHostConnect();
+    assert.match(el('status').textContent, /wait 42 seconds/);
+  });
+
+  it('forgets the password and whose code it was when closed or sent back', async () => {
+    ctl.openAddHost();
+    el('code').value = 'code';
+    await ctl._addHostUseCode();
+    el('password').value = 'typed';
+    ctl.closeAddHost();
+    assert.equal(el('password').value, '');
+    assert.equal(ctl._addHost, null);
+    main.calls.length = 0;
+    await ctl._addHostConnect();
+    assert.deepEqual(main.calls, [], 'nothing is sent after it is closed');
+    // Opened again: it starts from the code.
+    ctl.openAddHost();
+    assert.equal(el('code').value, '');
+    assert.equal(el('step-code').hidden, false);
+    assert.equal(el('title').textContent, 'Add a Meter Host');
+  });
+
+  it('is not there in a browser or phone', () => {
+    delete globalThis.window.electronAPI.pairedHostsSubscribe;
+    assert.equal(ctl.openAddHost(), false);
+    assert.equal(el('dialog').open, false);
   });
 });
 
