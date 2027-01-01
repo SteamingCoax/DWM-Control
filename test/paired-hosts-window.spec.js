@@ -434,21 +434,26 @@ describe('Settings › Network › Other Meter Hosts', () => {
 });
 
 describe('Add a Meter Host', () => {
+  const PRINT = Array.from({ length: 32 }, (_, i) => (i + 16).toString(16).toUpperCase().padStart(2, '0')).join(':');
   let els;
   const el = (name) => els[name === 'dialog' ? 'add-host-dialog' : `add-host-${name}`];
   beforeEach(async () => {
     els = {};
-    for (const name of ['dialog', 'title', 'close', 'step-code', 'code', 'use-code', 'step-password', 'about', 'password', 'keep', 'back', 'connect', 'status']) {
+    for (const name of ['dialog', 'title', 'close', 'step-code', 'code', 'use-code', 'step-password', 'about', 'password', 'keep', 'back', 'connect', 'status',
+      'by-address', 'step-address', 'address', 'port', 'find', 'address-back', 'step-check', 'check-about', 'fingerprint', 'no-match', 'match']) {
       const id = name === 'dialog' ? 'add-host-dialog' : `add-host-${name}`;
       els[id] = makeElement(id);
     }
     el('step-password').hidden = true;
+    el('step-address').hidden = true;
+    el('step-check').hidden = true;
     el('dialog').open = false;
     el('dialog').showModal = function() { this.open = true; };
     el('dialog').close = function() { this.open = false; };
     document.getElementById = (id) => els[id] || null;
     const heard = (name, fallback) => async (...args) => { main.calls.push([name, ...args]); return main.answers[name] || fallback(); };
     globalThis.window.electronAPI.pairedHostReadCode = heard('read', () => ({ success: true, id: HOST, name: 'Tower', known: false }));
+    globalThis.window.electronAPI.pairedHostLookAt = heard('look', () => ({ success: true, id: HOST, fingerprint: PRINT, address: '192.168.1.20', port: 8380, code: 'made-code', name: null, known: false }));
     await ctl.setupPairedHosts();
   });
 
@@ -459,6 +464,9 @@ describe('Add a Meter Host', () => {
     const dialog = page.slice(page.indexOf('<dialog id="add-host-dialog"'), page.indexOf('</dialog>', page.indexOf('<dialog id="add-host-dialog"')));
     assert.match(dialog, /type="password" id="add-host-password"[^>]*autocomplete="off"/);
     assert.match(dialog, /id="add-host-step-password" hidden/);
+    assert.match(dialog, /id="add-host-step-address" hidden/);
+    assert.match(dialog, /id="add-host-step-check" hidden/);
+    assert.match(dialog, /id="add-host-port"[^>]*value="8380"/);
     assert.doesNotMatch(dialog, /<script|\son[a-z]+=/i);
     const control = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'modules', 'control.js'), 'utf8');
     assert.match(control, /id="board-add-host">\+ Add a Meter Host</);
@@ -555,6 +563,76 @@ describe('Add a Meter Host', () => {
     assert.equal(el('code').value, '');
     assert.equal(el('step-code').hidden, false);
     assert.equal(el('title').textContent, 'Add a Meter Host');
+  });
+
+  it('by address: shows the fingerprint to compare, and asks for no password until the user says it matches', async () => {
+    ctl.openAddHost();
+    assert.equal(el('port').value, '8380', 'the usual port is filled in');
+    ctl._addHostStep('address');
+    assert.equal(el('step-code').hidden, true);
+    assert.equal(el('step-address').hidden, false);
+    await ctl._addHostFind();
+    assert.equal(el('status').textContent, 'Type the address of the other computer.');
+    assert.deepEqual(main.calls, []);
+
+    el('address').value = ' 192.168.1.20 ';
+    await ctl._addHostFind();
+    assert.deepEqual(main.calls, [['look', '192.168.1.20', 8380]]);
+    assert.equal(el('step-check').hidden, false);
+    assert.equal(el('step-password').hidden, true, 'no password is asked for yet');
+    assert.equal(el('title').textContent, 'Check it is the right computer');
+    assert.equal(el('fingerprint').textContent.replace('\n', ':'), PRINT, 'every character of it, in two lines');
+    assert.match(el('check-about').textContent, /answered at 192\.168\.1\.20, port 8380\. Nothing has been sent to it/);
+    assert.equal(ctl._addHost, null);
+    el('password').value = 'typed too soon';
+    await ctl._addHostConnect();
+    assert.equal(main.calls.length, 1, 'and none can be sent');
+
+    await ctl._addHostMatch();
+    assert.equal(el('step-password').hidden, false);
+    assert.equal(el('title').textContent, 'Connect to 192.168.1.20');
+    assert.match(el('about').textContent, /sent only to the computer whose fingerprint you checked/);
+    el('password').value = 'their-password';
+    await ctl._addHostConnect();
+    assert.deepEqual(main.calls.at(-1), ['add', 'made-code', 'their-password'], 'paired with the key that was looked at');
+    assert.equal(el('password').value, '');
+    assert.equal(el('dialog').open, false);
+  });
+
+  it('by address: "They do not match" sends nothing and goes back to the address', async () => {
+    ctl.openAddHost();
+    el('address').value = '192.168.1.20';
+    await ctl._addHostFind();
+    ctl._addHostNoMatch();
+    assert.equal(el('step-address').hidden, false);
+    assert.match(el('status').textContent, /^Nothing was sent\. Something else answered/);
+    await ctl._addHostMatch();
+    el('password').value = 'x';
+    await ctl._addHostConnect();
+    assert.deepEqual(main.calls, [['look', '192.168.1.20', 8380]], 'what was seen is forgotten');
+    assert.equal(el('step-password').hidden, true);
+  });
+
+  it('by address: says why nothing was found, and shows nothing that is not a fingerprint', async () => {
+    ctl.openAddHost();
+    el('address').value = '10.0.0.9';
+    el('port').value = '9000';
+    main.answers.look = { success: false, code: 'UNREACHABLE', error: 'No Meter Host answered at that address.' };
+    await ctl._addHostFind();
+    assert.deepEqual(main.calls, [['look', '10.0.0.9', 9000]]);
+    assert.equal(el('status').textContent, 'No Meter Host answered at that address.');
+    assert.equal(el('step-check').hidden, true);
+    for (const fingerprint of ['<img src=x>', PRINT.toLowerCase(), PRINT.slice(3), '', null]) {
+      main.answers.look = { success: true, id: HOST, fingerprint, address: '10.0.0.9', port: 9000, code: 'c', name: null, known: false };
+      await ctl._addHostFind();
+      assert.equal(el('step-check').hidden, true, String(fingerprint));
+      assert.equal(el('fingerprint').textContent, '');
+    }
+    // Already paired: it is named as the user knows it.
+    main.answers.look = { success: true, id: HOST, fingerprint: PRINT, address: '10.0.0.9', port: 9000, code: 'c', name: 'Hilltop', known: true };
+    await ctl._addHostFind();
+    await ctl._addHostMatch();
+    assert.match(el('about').textContent, /^Hilltop is already paired/);
   });
 
   it('is not there in a browser or phone', () => {

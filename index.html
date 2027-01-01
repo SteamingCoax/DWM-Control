@@ -438,7 +438,34 @@
                 <input type="text" id="add-host-code" class="sv-props-input" autocomplete="off" spellcheck="false" maxlength="2048" placeholder="dwmcontrol://pair?…" aria-describedby="add-host-where add-host-status">
                 <p class="settings-help" id="add-host-where">On that computer: Settings › Network, turn network access on, then copy its pairing code and paste it here.</p>
                 <div class="add-host-actions">
+                    <button type="button" class="btn btn-text btn-small add-host-other-way" id="add-host-by-address">No pairing code? Connect by address</button>
                     <button type="button" class="btn btn-primary" id="add-host-use-code">Use this code</button>
+                </div>
+            </div>
+            <div id="add-host-step-address" hidden>
+                <p class="settings-help">Type the address the other computer shows in Settings › Network. You will be asked to check that the right computer answered before any password is sent.</p>
+                <div class="add-host-address-row">
+                    <div class="add-host-address-field">
+                        <label class="sv-props-label" for="add-host-address">Address</label>
+                        <input type="text" id="add-host-address" class="sv-props-input" autocomplete="off" spellcheck="false" maxlength="300" placeholder="192.168.1.20" aria-describedby="add-host-status">
+                    </div>
+                    <div class="add-host-port-field">
+                        <label class="sv-props-label" for="add-host-port">Port</label>
+                        <input type="number" id="add-host-port" class="sv-props-input" min="1" max="65535" step="1" value="8380">
+                    </div>
+                </div>
+                <div class="add-host-actions">
+                    <button type="button" class="btn btn-text btn-small add-host-other-way" id="add-host-address-back">Use a pairing code</button>
+                    <button type="button" class="btn btn-primary" id="add-host-find">Find this computer</button>
+                </div>
+            </div>
+            <div id="add-host-step-check" hidden>
+                <p class="settings-help" id="add-host-check-about"></p>
+                <p class="add-host-fingerprint" id="add-host-fingerprint"></p>
+                <p class="settings-help" id="add-host-check-how">On that computer, open Settings › Network and find "Your certificate, SHA-256 fingerprint". Go on only if every character is the same. If they differ, something else answered at that address.</p>
+                <div class="add-host-actions">
+                    <button type="button" class="btn btn-secondary" id="add-host-no-match">They do not match</button>
+                    <button type="button" class="btn btn-primary" id="add-host-match" aria-describedby="add-host-fingerprint add-host-check-how">They match</button>
                 </div>
             </div>
             <div id="add-host-step-password" hidden>

@@ -120,6 +120,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // the browser bridge has none of these.
   pairedHostsList: () => ipcRenderer.invoke('paired-hosts-list'),
   pairedHostReadCode: (code) => ipcRenderer.invoke('paired-host-read-code', { code }),
+  pairedHostLookAt: (address, port) => ipcRenderer.invoke('paired-host-look-at', { address, port }),
   pairedHostAdd: (code, password) => ipcRenderer.invoke('paired-host-add', { code, password }),
   pairedHostSetPassword: (id, password) => ipcRenderer.invoke('paired-host-set-password', { id, password }),
   pairedHostRename: (id, name) => ipcRenderer.invoke('paired-host-rename', { id, name }),

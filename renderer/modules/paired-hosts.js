@@ -669,7 +669,10 @@
     // then that computer's password. Nothing is remembered until the password is
     // accepted by the computer that shows the code's key (lib/core/paired-hosts.js).
 
-    const ADD_HOST_IDS = ['dialog', 'title', 'close', 'step-code', 'code', 'use-code', 'step-password', 'about', 'password', 'keep', 'back', 'connect', 'status'];
+    const ADD_HOST_IDS = ['dialog', 'title', 'close', 'step-code', 'code', 'use-code', 'step-password', 'about', 'password', 'keep', 'back', 'connect', 'status',
+        'by-address', 'step-address', 'address', 'port', 'find', 'address-back', 'step-check', 'check-about', 'fingerprint', 'no-match', 'match'];
+    const ADD_HOST_STEPS = ['code', 'address', 'check', 'password'];
+    const FINGERPRINT_RE = /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/;
 
     P._addHostEls = function() {
         const els = {};
@@ -682,15 +685,22 @@
         if (el) el.textContent = text || '';
     };
 
-    // Which step is on show: 'code' or 'password'.
+    // Which step is on show: 'code', or 'address' then 'check' where there is no code,
+    // and 'password' last.
     P._addHostStep = function(step) {
         const els = this._addHostEls();
         if (!els) return;
-        const password = step === 'password';
-        if (els['step-code']) els['step-code'].hidden = password;
-        if (els['step-password']) els['step-password'].hidden = !password;
-        if (els.title) els.title.textContent = password && this._addHost ? `Connect to ${this._addHost.name}` : 'Add a Meter Host';
-        try { (password ? els.password : els.code).focus(); } catch (_) { /* not on screen */ }
+        for (const name of ADD_HOST_STEPS) {
+            const el = els[`step-${name}`];
+            if (el) el.hidden = name !== step;
+        }
+        if (els.title) {
+            els.title.textContent = step === 'password' && this._addHost ? `Connect to ${this._addHost.name}`
+                : step === 'check' ? 'Check it is the right computer'
+                : 'Add a Meter Host';
+        }
+        const focus = { code: els.code, address: els.address, check: els['no-match'], password: els.password }[step];
+        try { focus?.focus(); } catch (_) { /* not on screen */ }
     };
 
     P._addHostBind = function() {
@@ -702,6 +712,14 @@
         on(els['use-code'], 'click', () => this._addHostUseCode());
         on(els.connect, 'click', () => this._addHostConnect());
         on(els.back, 'click', () => { this._addHostForget(); this._addHostSay(''); this._addHostStep('code'); });
+        on(els['by-address'], 'click', () => { this._addHostForget(); this._addHostSay(''); this._addHostStep('address'); });
+        on(els['address-back'], 'click', () => { this._addHostForget(); this._addHostSay(''); this._addHostStep('code'); });
+        on(els.find, 'click', () => this._addHostFind());
+        on(els.match, 'click', () => this._addHostMatch());
+        on(els['no-match'], 'click', () => this._addHostNoMatch());
+        for (const field of [els.address, els.port]) {
+            on(field, 'keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); this._addHostFind(); } });
+        }
         on(els.close, 'click', () => this.closeAddHost());
         on(els.code, 'keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); this._addHostUseCode(); } });
         on(els.password, 'keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); this._addHostConnect(); } });
@@ -714,6 +732,7 @@
         const password = document.getElementById('add-host-password');
         if (password) password.value = '';
         this._addHost = null;
+        this._addHostSeen = null;
     };
 
     P.openAddHost = function() {
@@ -723,6 +742,8 @@
         this._addHostBind();
         this._addHostForget();
         els.code.value = '';
+        if (els.address) els.address.value = '';
+        if (els.port) els.port.value = '8380';
         this._addHostSay('');
         try {
             if (!els.dialog.open && typeof els.dialog.showModal === 'function') els.dialog.showModal();
@@ -748,13 +769,18 @@
         try { res = await api().pairedHostReadCode(code); } catch (error) { res = { success: false, error: error.message }; }
         this._addHostBusy = false;
         if (!res || res.success !== true || typeof res.name !== 'string') { this._addHostSay(this._pairedFailureText(res)); return; }
-        this._addHost = { code, name: res.name, known: Boolean(res.known) };
-        if (els.about) {
-            els.about.textContent = res.known
-                ? `${res.name} is already paired with this computer. Type its network password to connect to it again.`
-                : `Type the network password that was set on ${res.name}. It is sent only to the computer this code belongs to.`;
-        }
-        if (els.connect) els.connect.textContent = `Connect to ${res.name}`;
+        await this._addHostAskPassword({ code, name: res.name, known: Boolean(res.known) }, res.known
+            ? `${res.name} is already paired with this computer. Type its network password to connect to it again.`
+            : `Type the network password that was set on ${res.name}. It is sent only to the computer this code belongs to.`);
+    };
+
+    // The last step, from either way in: whose password, and where it will be kept.
+    P._addHostAskPassword = async function(pending, about) {
+        const els = this._addHostEls();
+        if (!els) return;
+        this._addHost = pending;
+        if (els.about) els.about.textContent = about;
+        if (els.connect) els.connect.textContent = `Connect to ${pending.name}`;
         this._addHostSay('');
         this._addHostStep('password');
         if (els.keep) {
@@ -769,7 +795,52 @@
         }
     };
 
-    // Step two: the password, to that computer only.
+    // Without a code, step one: which computer answers at this address? Only a
+    // handshake goes to it. What comes back proves nothing until the user has compared
+    // the fingerprint with the one on that computer's own screen.
+    P._addHostFind = async function() {
+        const els = this._addHostEls();
+        if (!els || !els.address || this._addHostBusy) return;
+        const address = String(els.address.value || '').trim();
+        if (!address) { this._addHostSay('Type the address of the other computer.'); return; }
+        this._addHostBusy = true;
+        if (els.find) els.find.disabled = true;
+        this._addHostSay('Looking for a Meter Host at that address…');
+        let res;
+        try { res = await api().pairedHostLookAt(address, Number(els.port ? els.port.value : 8380)); } catch (error) { res = { success: false, error: error.message }; }
+        this._addHostBusy = false;
+        if (els.find) els.find.disabled = false;
+        const good = res && res.success === true && typeof res.code === 'string' && typeof res.address === 'string'
+            && typeof res.fingerprint === 'string' && FINGERPRINT_RE.test(res.fingerprint);
+        if (!good) { this._addHostSay(res && res.success === true ? 'That did not work.' : this._pairedFailureText(res)); return; }
+        const name = typeof res.name === 'string' && res.name ? res.name : res.address;
+        this._addHostSeen = { code: res.code, name, known: Boolean(res.known) };
+        if (els['check-about']) {
+            els['check-about'].textContent = `A computer answered at ${res.address}, port ${res.port}. Nothing has been sent to it. This is the fingerprint of its certificate:`;
+        }
+        // Two lines of sixteen pairs, so a place is easy to keep while comparing.
+        if (els.fingerprint) els.fingerprint.textContent = `${res.fingerprint.slice(0, 47)}\n${res.fingerprint.slice(48)}`;
+        this._addHostSay('');
+        this._addHostStep('check');
+    };
+
+    // Step two: the user says the fingerprint is the one that computer shows.
+    P._addHostMatch = async function() {
+        const seen = this._addHostSeen;
+        if (!seen || this._addHostBusy) return;
+        this._addHostSeen = null;
+        await this._addHostAskPassword(seen, seen.known
+            ? `${seen.name} is already paired with this computer. Type its network password to connect to it again.`
+            : `Type the network password that was set on that computer. It is sent only to the computer whose fingerprint you checked.`);
+    };
+
+    P._addHostNoMatch = function() {
+        this._addHostForget();
+        this._addHostStep('address');
+        this._addHostSay('Nothing was sent. Something else answered at that address: check the address, or use a pairing code.');
+    };
+
+    // The password, to that computer only.
     P._addHostConnect = async function() {
         const els = this._addHostEls();
         const pending = this._addHost;

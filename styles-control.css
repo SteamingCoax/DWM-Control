@@ -1817,6 +1817,38 @@
     margin-top: 12px;
 }
 
+.add-host-actions .add-host-other-way {
+    margin-right: auto;
+}
+
+.add-host-address-row {
+    display: flex;
+    gap: 12px;
+}
+
+.add-host-address-field {
+    flex: 1;
+    min-width: 0;
+}
+
+.add-host-port-field {
+    width: 96px;
+}
+
+.add-host-fingerprint {
+    margin: 4px 0;
+    padding: 10px 12px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.8125rem;
+    line-height: 1.7;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    color: var(--text-primary);
+    user-select: text;
+}
+
 .add-host-status {
     min-height: 1.4em;
     margin: 0;
