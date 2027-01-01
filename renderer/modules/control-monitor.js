@@ -114,6 +114,7 @@
             this._pushMeterHistory(key, response, maxPower);
             this._drawMeterHistory(key);
             this._updateSwrCardsForMeter(key);
+            this._updateGainCardsForMeter(key);
             this._a11yOnSnapshot(key, displayResponse);
 
             const ids = {
@@ -739,6 +740,81 @@
         };
         drawIdle(`swr-${sid}-gauge-swr`);
         drawIdle(`swr-${sid}-gauge-rl`);
+    };
+
+    // ─── Gain computation ─────────────────────────────────────────────────────
+
+    // Gain from input to output, or null when there is no such number: power that is
+    // missing, zero or negative on either side has no ratio in dB.
+    DWMControl.prototype._computeGainMetrics = function(inW, outW) {
+        if (!Number.isFinite(inW) || inW <= 0 || !Number.isFinite(outW) || outW <= 0) return null;
+        const ratio = outW / inW;
+        if (!Number.isFinite(ratio) || ratio <= 0) return null;
+        return { gainDb: 10 * Math.log10(ratio), ratio, inW, outW };
+    };
+
+    DWMControl.prototype._formatGainDb = function(gainDb) {
+        if (!Number.isFinite(gainDb)) return '—';
+        const rounded = Math.round(gainDb * 10) / 10;
+        const sign = rounded > 0 ? '+' : (rounded < 0 ? '-' : '');
+        return `${sign}${Math.abs(rounded).toFixed(1)} dB`;
+    };
+
+    DWMControl.prototype._formatGainRatio = function(ratio) {
+        if (!Number.isFinite(ratio) || ratio <= 0) return '—';
+        if (ratio >= 1000) return `×${Math.round(ratio)}`;
+        if (ratio >= 10) return `×${ratio.toFixed(1)}`;
+        return `×${ratio >= 0.1 ? ratio.toFixed(2) : ratio.toPrecision(2)}`;
+    };
+
+    DWMControl.prototype._updateGainCardsForMeter = function(key) {
+        for (const cfg of this.config.gainCards || []) {
+            if (cfg.inKey === key || cfg.outKey === key) this._updateGainCard(cfg, { fromReading: true });
+        }
+    };
+
+    // Shows what a Gain card's meters last said. fromReading: one of them has just been
+    // read, so the result is also a point in the history.
+    DWMControl.prototype._updateGainCard = function(cfg, { fromReading = false } = {}) {
+        const sid = this.swrSafeId(cfg.id);
+        const state = this._gainCardState(cfg);
+        const metric = cfg.metric || 'avg';
+        const setText = (part, text) => { const el = document.getElementById(`gain-${sid}-${part}`); if (el) el.textContent = text; };
+
+        // Other meters, or another kind of power: the line so far was about something else.
+        const historyOf = JSON.stringify([cfg.inKey, cfg.outKey, metric]);
+        if (state.historyOf !== historyOf) { state.history = []; state.historyOf = historyOf; }
+
+        const side = (key) => {
+            const rec = key ? this.meterRegistry.get(key) : null;
+            const connected = rec?.connectionState === 'connected';
+            return { set: !!key, connected, watts: connected ? Number.parseFloat(rec.state?.lastSnapshotRaw?.[metric]) : NaN };
+        };
+        const input = side(cfg.inKey);
+        const output = side(cfg.outKey);
+        const metrics = this._computeGainMetrics(input.watts, output.watts);
+
+        let message = '';
+        if (!input.set && !output.set) message = 'IN & OUT Not Set';
+        else if (!input.set) message = 'IN Meter Not Set';
+        else if (!output.set) message = 'OUT Meter Not Set';
+        else if (!input.connected && !output.connected) message = 'IN & OUT Not Connected';
+        else if (!input.connected) message = 'IN Meter Not Connected';
+        else if (!output.connected) message = 'OUT Meter Not Connected';
+        else if (!metrics) message = input.watts > 0 ? 'No OUT Power' : 'No IN Power';
+
+        const watts = (value) => (Number.isFinite(value) ? this.formatPower(value, 1) : '—');
+        setText('message', message);
+        setText('val-gain', this._formatGainDb(metrics?.gainDb));
+        setText('val-ratio', this._formatGainRatio(metrics?.ratio));
+        setText('val-in', watts(input.watts));
+        setText('val-out', watts(output.watts));
+        if (!metrics) setText('status', '');
+        else if (fromReading) setText('status', `Updated ${new Date().toLocaleTimeString()}`);
+
+        state.lastComputed = metrics ? { ...metrics, ts: Date.now() } : null;
+        if (metrics && fromReading) this._pushGainHistory(cfg.id, metrics.gainDb);
+        this._drawGainHistory(cfg.id);
     };
 
 })();

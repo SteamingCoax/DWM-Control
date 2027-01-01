@@ -19,6 +19,13 @@
     const BACKFILL_MS = 5 * 60 * 1000;
     const NEW_SITE = '+new';
     const MAX_SITE_CARDS = 32;  // comparisons drawn from Sites, however many the Sites list
+    // The cards that compare two Meters, and where each keeps what a Site's item says: a
+    // card of each kind is a token "<kind>:<id>" on the board and an entry in config[list].
+    const COMPARISONS = [
+        { kind: 'swr', list: 'swrCards', first: 'fwdKey', second: 'refKey', defaults: { fwdMetric: 'avg', refMetric: 'avg' }, remove: 'removeSwrCard' },
+        { kind: 'gain', list: 'gainCards', first: 'inKey', second: 'outKey', defaults: { metric: 'avg' }, remove: 'removeGainCard' },
+    ];
+    const isComparison = (token) => COMPARISONS.some(({ kind }) => token.startsWith(`${kind}:`));
     const REMEMBERED_GONE = 32; // places kept for a paired Meter Host's Meters that are away
     const api = () => window.electronAPI || {};
 
@@ -400,11 +407,12 @@
 
     // ─── Comparisons kept in a Site ─────────────────────────────────────────────
     //
-    // An SWR card whose forward Meter belongs to a Meter Host that is in a Site is kept
-    // in that Site as an item (docs/phone-api.md "Sites"), so it is there on every
-    // device the Site is shared with. What a person chose for their own eyes (metric,
-    // view, history range) stays in this window's settings. A card of Meters that no
-    // Site can name (this computer's, while it is not a Meter Host) stays a local card.
+    // An SWR or Gain card whose first Meter (forward, or input) belongs to a Meter Host
+    // that is in a Site is kept in that Site as an item (docs/phone-api.md "Sites"), so it
+    // is there on every device the Site is shared with. What a person chose for their own
+    // eyes (metric, view, history range) stays in this window's settings. A card of Meters
+    // that no Site can name (this computer's, while it is not a Meter Host) stays a local
+    // card.
 
     // A Meter as a Site names it: its Meter Host's key and its key there.
     P._siteRefFor = function(key) {
@@ -423,10 +431,11 @@
     };
 
     // After the user chose a card's Meters: keep it in the Site, move it, or take it out.
-    P._siteItemSave = async function(cfg) {
-        if (!cfg || typeof api().pairedHostsSetSiteItem !== 'function' || !Array.isArray(this._sites)) return;
-        const first = this._siteRefFor(cfg.fwdKey);
-        const second = this._siteRefFor(cfg.refKey);
+    P._siteItemSave = async function(cfg, kind = 'swr') {
+        const type = COMPARISONS.find(entry => entry.kind === kind);
+        if (!cfg || !type || typeof api().pairedHostsSetSiteItem !== 'function' || !Array.isArray(this._sites)) return;
+        const first = this._siteRefFor(cfg[type.first]);
+        const second = this._siteRefFor(cfg[type.second]);
         const site = first && second ? this._sites.find(entry => entry.hosts.some(host => host.k === first.k)) : null;
         const before = cfg.item || null;
         let res = null;
@@ -437,7 +446,7 @@
             }
             if (site) {
                 const keep = before && before.site === site.id ? before.id : undefined;
-                res = await api().pairedHostsSetSiteItem(site.id, { id: keep, kind: 'swr', first, second });
+                res = await api().pairedHostsSetSiteItem(site.id, { id: keep, kind, first, second });
                 if (res && res.success && typeof res.item === 'string') cfg.item = { site: site.id, id: res.item };
                 else if (res && !res.success) this.appendOutput?.(`This comparison is not kept in the site ${site.name}: ${res.error || 'it could not be saved'}`);
             }
@@ -459,46 +468,51 @@
     // Site has, its Meters as the Site says, and none for one that was removed elsewhere.
     P._siteItemsApply = function() {
         if (!Array.isArray(this._sites) || !this.config) return;
-        if (!Array.isArray(this.config.swrCards)) this.config.swrCards = [];
-        const cards = this.config.swrCards;
-        const seen = new Set();
+        for (const { list } of COMPARISONS) if (!Array.isArray(this.config[list])) this.config[list] = [];
+        const seen = new Set(); // "<kind>:<item id>"
         let changed = false;
-        let fromSites = cards.filter(cfg => cfg.item).length;
+        // One limit for all kinds together: a Site cannot fill the board with either.
+        let fromSites = COMPARISONS.reduce((n, { list }) => n + this.config[list].filter(cfg => cfg.item).length, 0);
         for (const site of this._sites) {
             for (const item of site.items || []) {
-                if (item.kind !== 'swr' || !item.second) continue; // a kind this window does not draw is left alone
-                seen.add(item.id);
-                const fwdKey = this._siteKeyFor(item.first);
-                const refKey = this._siteKeyFor(item.second);
-                let cfg = cards.find(entry => entry.item && entry.item.id === item.id);
+                const type = COMPARISONS.find(entry => entry.kind === item.kind);
+                if (!type || !item.second) continue; // a kind this window does not draw is left alone
+                seen.add(`${type.kind}:${item.id}`);
+                const cards = this.config[type.list];
+                const firstKey = this._siteKeyFor(item.first);
+                const secondKey = this._siteKeyFor(item.second);
+                const cfg = cards.find(entry => entry.item && entry.item.id === item.id);
                 if (!cfg) {
                     if (fromSites >= MAX_SITE_CARDS) continue;
                     fromSites += 1;
-                    cfg = { id: `swr-site-${item.id}`, fwdKey, refKey, fwdMetric: 'avg', refMetric: 'avg', item: { site: site.id, id: item.id } };
-                    cards.push(cfg);
+                    const id = `${type.kind}-site-${item.id}`;
+                    cards.push({ id, [type.first]: firstKey, [type.second]: secondKey, ...type.defaults, item: { site: site.id, id: item.id } });
                     if (!Array.isArray(this.config.boardCardOrder)) this.config.boardCardOrder = [];
-                    if (!this.config.boardCardOrder.includes(`swr:${cfg.id}`)) this.config.boardCardOrder.push(`swr:${cfg.id}`);
+                    if (!this.config.boardCardOrder.includes(`${type.kind}:${id}`)) this.config.boardCardOrder.push(`${type.kind}:${id}`);
                     changed = true;
-                } else if (cfg.fwdKey !== fwdKey || cfg.refKey !== refKey || cfg.item.site !== site.id) {
-                    cfg.fwdKey = fwdKey;
-                    cfg.refKey = refKey;
+                } else if (cfg[type.first] !== firstKey || cfg[type.second] !== secondKey || cfg.item.site !== site.id) {
+                    cfg[type.first] = firstKey;
+                    cfg[type.second] = secondKey;
                     cfg.item.site = site.id;
-                    const rec = this._getSwrRegistry?.().get(cfg.id);
-                    if (rec) { rec.fwdKey = fwdKey; rec.refKey = refKey; }
+                    // An SWR card's record repeats its Meters; a Gain card reads them from cfg.
+                    const rec = type.kind === 'swr' ? this._getSwrRegistry?.().get(cfg.id) : null;
+                    if (rec) { rec.fwdKey = firstKey; rec.refKey = secondKey; }
                     changed = true;
                 }
             }
         }
-        for (const cfg of [...cards]) {
-            if (!cfg.item || seen.has(cfg.item.id)) continue;
-            // Its Site still has the forward Meter's Meter Host: the comparison was removed
-            // there, so the card goes too. Otherwise the Site or the Meter Host's place in
-            // it is gone, and the card stays as this window's own.
-            const ref = this._siteRefFor(cfg.fwdKey);
-            const site = this._sites.find(entry => entry.id === cfg.item.site);
-            if (site && ref && site.hosts.some(host => host.k === ref.k)) this.removeSwrCard(cfg.id, { fromSite: true });
-            else delete cfg.item;
-            changed = true;
+        for (const type of COMPARISONS) {
+            for (const cfg of [...this.config[type.list]]) {
+                if (!cfg.item || seen.has(`${type.kind}:${cfg.item.id}`)) continue;
+                // Its Site still has the first Meter's Meter Host: the comparison was removed
+                // there, so the card goes too. Otherwise the Site or the Meter Host's place in
+                // it is gone, and the card stays as this window's own.
+                const ref = this._siteRefFor(cfg[type.first]);
+                const site = this._sites.find(entry => entry.id === cfg.item.site);
+                if (site && ref && site.hosts.some(host => host.k === ref.k)) this[type.remove](cfg.id, { fromSite: true });
+                else delete cfg.item;
+                changed = true;
+            }
         }
         if (!changed) return;
         this.saveConfig?.();
@@ -514,10 +528,13 @@
         const sequence = [];
         // A comparison a Site keeps is drawn in that Site, after its Meter Hosts.
         const inSite = new Map();
-        for (const cfg of this.config.swrCards || []) {
-            if (!cfg.item || !boardOrder.includes(`swr:${cfg.id}`)) continue;
-            if (!inSite.has(cfg.item.site)) inSite.set(cfg.item.site, []);
-            inSite.get(cfg.item.site).push(`swr:${cfg.id}`);
+        for (const { kind, list } of COMPARISONS) {
+            for (const cfg of this.config[list] || []) {
+                const token = `${kind}:${cfg.id}`;
+                if (!cfg.item || !boardOrder.includes(token)) continue;
+                if (!inSite.has(cfg.item.site)) inSite.set(cfg.item.site, []);
+                inSite.get(cfg.item.site).push(token);
+            }
         }
         let current = null;
         const closeSite = () => {
@@ -536,7 +553,7 @@
             }
         }
         closeSite();
-        const rest = boardOrder.filter(token => !used.has(token) && (token.startsWith('swr:') || meterOf(token)));
+        const rest = boardOrder.filter(token => !used.has(token) && (isComparison(token) || meterOf(token)));
         if (rest.length) {
             sequence.push({ section: { id: 'site:comparisons', kind: 'site', title: 'Comparisons' } });
             for (const token of rest) sequence.push({ token });

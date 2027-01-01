@@ -369,6 +369,19 @@ describe('_bindSettingsPanel', () => {
     assert.deepEqual(calls, ['add', 'close']);
   });
 
+  it('control: add Gain card button adds a card and closes the dialog', () => {
+    assert.ok(findById(makeControlStub({ config: {} })._renderSettingsPanel('control'), 'add-gain-card-btn'));
+    const btn = inputWithHandlers('button');
+    globalThis.document.getElementById = (id) => (id === 'add-gain-card-btn' ? btn : null);
+    const calls = [];
+    const ctl = makeControlStub({ config: {} });
+    ctl.addGainCard = () => calls.push('add');
+    ctl.closeSettings = () => calls.push('close');
+    ctl._bindSettingsPanel('control');
+    btn.handlers.click();
+    assert.deepEqual(calls, ['add', 'close']);
+  });
+
   it('general: demo mode checkbox persists and calls setDemoMode', () => {
     const box = inputWithHandlers();
     globalThis.document.getElementById = (id) => (id === 'general-demo-mode' ? box : null);

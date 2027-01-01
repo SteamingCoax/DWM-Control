@@ -40,7 +40,7 @@ A connected meter can also update itself from its card on the Control tab: **Che
 ### Settings
 The Settings dialog provides centralized configuration across five tabs:
 - **General**: Theme (Dark, Light, Ocean, Carbon, Amber), demo mode (two simulated meters, off by default)
-- **Control**: Refresh rate, board layout, serial debug logging, auto-start polling on connect, and an "Add SWR / Return Loss Card" button
+- **Control**: Refresh rate, board layout, serial debug logging, auto-start polling on connect, an "Add SWR / Return Loss Card" button, and an "Add Gain Card" button (an input meter against an output meter, in dB)
 - **Accessibility**: Spoken readouts, tuning tone, announcements, keyboard shortcuts
 - **Updates**: Version info, "Accept beta (pre-release) updates" checkbox, manual update check
 - **Network**: Use DWM Control from a browser on another device (off by default); see [Network Access](#network-access)

@@ -313,6 +313,115 @@
         });
     };
 
+    // ─── Comparison cards (SWR, Gain): the parts their history graphs share ─────
+
+    const HISTORY_TICK_FONT = 'bold 13px monospace';
+
+    // Sizes the canvas for the screen, clears it, and says where the graph goes.
+    const openComparisonPlot = (canvas, pal, margin) => {
+        const dpr  = window.devicePixelRatio || 1;
+        const cssW = canvas.clientWidth || canvas.offsetWidth || 400;
+        const cssH = Math.max(180, canvas.clientHeight || 230);
+        canvas.width  = Math.round(cssW * dpr);
+        canvas.height = Math.round(cssH * dpr);
+
+        const ctx = canvas.getContext('2d');
+        ctx.scale(dpr, dpr);
+        ctx.clearRect(0, 0, cssW, cssH);
+        ctx.fillStyle = pal.plotBg;
+        ctx.fillRect(0, 0, cssW, cssH);
+        return {
+            ctx,
+            plot: {
+                plotX: margin.left,
+                plotY: margin.top,
+                plotW: Math.max(10, cssW - margin.left - margin.right),
+                plotH: Math.max(10, cssH - margin.top - margin.bottom),
+            },
+        };
+    };
+
+    // The points inside the time window, and the one just before it so that a line
+    // enters from the left edge.
+    const visibleHistory = (hist, windowMs) => {
+        const tWindowStart = Date.now() - windowMs;
+        const visiblePts   = [];
+        let prevPt = null;
+        for (const pt of hist) {
+            if (pt.t < tWindowStart) { prevPt = pt; continue; }
+            if (prevPt) { visiblePts.push(prevPt); prevPt = null; }
+            visiblePts.push(pt);
+        }
+        return visiblePts;
+    };
+
+    // The time axis. Returns the points to draw, or null when it wrote why there are none.
+    const drawComparisonTime = (ctx, pal, { plotX, plotY, plotW, plotH }, hist, windowMs) => {
+        const xForAgo = msAgo => plotX + plotW - (msAgo / windowMs) * plotW;
+        const CLEAN_INTERVALS_MS = [
+            500, 1000, 2000, 5000, 10000, 15000, 30000,
+            60000, 120000, 300000, 600000, 900000, 1800000,
+            3600000, 7200000, 10800000, 21600000, 43200000, 86400000,
+        ];
+        const tickIntervalMs = CLEAN_INTERVALS_MS.find(c => c >= windowMs / 6)
+            || CLEAN_INTERVALS_MS[CLEAN_INTERVALS_MS.length - 1];
+        const formatTimeLabel = msAgo => {
+            if (msAgo === 0) return 'now';
+            if (msAgo < 60000)   return `-${msAgo / 1000}s`;
+            if (msAgo < 3600000) return `-${Math.round(msAgo / 60000)}m`;
+            return `-${(msAgo / 3600000).toFixed(1)}h`;
+        };
+        ctx.font = HISTORY_TICK_FONT;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.strokeStyle = pal.gridLineFaint;
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(plotX + plotW, plotY); ctx.lineTo(plotX + plotW, plotY + plotH); ctx.stroke();
+        ctx.fillStyle = pal.axisLabelFaint;
+        ctx.fillText('now', plotX + plotW, plotY + plotH + 5);
+        for (let msAgo = tickIntervalMs; msAgo < windowMs; msAgo += tickIntervalMs) {
+            const x = xForAgo(msAgo);
+            if (x < plotX + 10) continue;
+            ctx.strokeStyle = pal.gridLineFaint;
+            ctx.lineWidth = 1;
+            ctx.beginPath(); ctx.moveTo(x, plotY); ctx.lineTo(x, plotY + plotH); ctx.stroke();
+            ctx.fillStyle = pal.axisLabelFaint;
+            ctx.fillText(formatTimeLabel(msAgo), x, plotY + plotH + 5);
+        }
+
+        const note = (text) => {
+            ctx.font = '14px sans-serif';
+            ctx.fillStyle = pal.noData;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, plotX + plotW / 2, plotY + plotH / 2);
+            return null;
+        };
+        if (hist.length < 2) return note('Waiting for data…');
+        const visiblePts = visibleHistory(hist, windowMs);
+        return visiblePts.length < 1 ? note('No data in range') : visiblePts;
+    };
+
+    const drawComparisonLine = (ctx, { plotX, plotY, plotW, plotH }, visiblePts, windowMs, color, yFor) => {
+        const tNow = Date.now();
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(plotX, plotY, plotW, plotH);
+        ctx.clip();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.lineJoin = 'round';
+        ctx.lineCap  = 'round';
+        ctx.beginPath();
+        visiblePts.forEach((pt, i) => {
+            const x = plotX + plotW - ((tNow - pt.t) / windowMs) * plotW;
+            const y = yFor(pt);
+            if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+        ctx.restore();
+    };
+
     // ─── SWR / Return Loss history ────────────────────────────────────────────
 
     DWMControl.prototype._pushSwrHistory = function(id, metrics) {
@@ -338,27 +447,10 @@
         const canvas = document.getElementById(`swr-${sid}-history-canvas`);
         if (!canvas) return;
 
-        const dpr  = window.devicePixelRatio || 1;
-        const cssW = canvas.clientWidth || canvas.offsetWidth || 400;
-        const cssH = Math.max(180, canvas.clientHeight || 230);
-        canvas.width  = Math.round(cssW * dpr);
-        canvas.height = Math.round(cssH * dpr);
-
-        const ctx = canvas.getContext('2d');
-        ctx.scale(dpr, dpr);
-
         const pal = this._getCanvasPalette();
-
-        const FONT_TICK = 'bold 13px monospace';
-        const margin = { left: 60, right: 60, top: 48, bottom: 30 };
-        const plotX = margin.left;
-        const plotY = margin.top;
-        const plotW = Math.max(10, cssW - margin.left - margin.right);
-        const plotH = Math.max(10, cssH - margin.top - margin.bottom);
-
-        ctx.clearRect(0, 0, cssW, cssH);
-        ctx.fillStyle = pal.plotBg;
-        ctx.fillRect(0, 0, cssW, cssH);
+        const FONT_TICK = HISTORY_TICK_FONT;
+        const { ctx, plot } = openComparisonPlot(canvas, pal, { left: 60, right: 60, top: 48, bottom: 30 });
+        const { plotX, plotY, plotW, plotH } = plot;
 
         const hist        = rec.state.history;
         const windowMs    = rec.state.historyWindowMs || 30000;
@@ -409,85 +501,9 @@
         ctx.lineWidth = 1;
         ctx.strokeRect(plotX, plotY, plotW, plotH);
 
-        // ── X-axis ticks
-        const xForAgo = msAgo => plotX + plotW - (msAgo / windowMs) * plotW;
-        const CLEAN_INTERVALS_MS = [
-            500, 1000, 2000, 5000, 10000, 15000, 30000,
-            60000, 120000, 300000, 600000, 900000, 1800000,
-            3600000, 7200000, 10800000, 21600000, 43200000, 86400000,
-        ];
-        const tickIntervalMs = CLEAN_INTERVALS_MS.find(c => c >= windowMs / 6)
-            || CLEAN_INTERVALS_MS[CLEAN_INTERVALS_MS.length - 1];
-        const formatTimeLabel = msAgo => {
-            if (msAgo === 0) return 'now';
-            if (msAgo < 60000)   return `-${msAgo / 1000}s`;
-            if (msAgo < 3600000) return `-${Math.round(msAgo / 60000)}m`;
-            return `-${(msAgo / 3600000).toFixed(1)}h`;
-        };
-        ctx.font = FONT_TICK;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'top';
-        ctx.strokeStyle = pal.gridLineFaint;
-        ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.moveTo(plotX + plotW, plotY); ctx.lineTo(plotX + plotW, plotY + plotH); ctx.stroke();
-        ctx.fillStyle = pal.axisLabelFaint;
-        ctx.fillText('now', plotX + plotW, plotY + plotH + 5);
-        for (let msAgo = tickIntervalMs; msAgo < windowMs; msAgo += tickIntervalMs) {
-            const x = xForAgo(msAgo);
-            if (x < plotX + 10) continue;
-            ctx.strokeStyle = pal.gridLineFaint;
-            ctx.lineWidth = 1;
-            ctx.beginPath(); ctx.moveTo(x, plotY); ctx.lineTo(x, plotY + plotH); ctx.stroke();
-            ctx.fillStyle = pal.axisLabelFaint;
-            ctx.fillText(formatTimeLabel(msAgo), x, plotY + plotH + 5);
-        }
-
-        if (hist.length < 2) {
-            ctx.font = '14px sans-serif';
-            ctx.fillStyle = pal.noData;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText('Waiting for data…', plotX + plotW / 2, plotY + plotH / 2);
-            return;
-        }
-
-        const tNow         = Date.now();
-        const tWindowStart = tNow - windowMs;
-        const visiblePts   = [];
-        let prevPt = null;
-        for (const pt of hist) {
-            if (pt.t < tWindowStart) { prevPt = pt; continue; }
-            if (prevPt) { visiblePts.push(prevPt); prevPt = null; }
-            visiblePts.push(pt);
-        }
-
-        if (visiblePts.length < 1) {
-            ctx.font = '14px sans-serif';
-            ctx.fillStyle = pal.noData;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText('No data in range', plotX + plotW / 2, plotY + plotH / 2);
-            return;
-        }
-
-        const drawLine = (color, getter) => {
-            ctx.save();
-            ctx.beginPath();
-            ctx.rect(plotX, plotY, plotW, plotH);
-            ctx.clip();
-            ctx.strokeStyle = color;
-            ctx.lineWidth = 2;
-            ctx.lineJoin = 'round';
-            ctx.lineCap  = 'round';
-            ctx.beginPath();
-            visiblePts.forEach((pt, i) => {
-                const x = xForAgo(tNow - pt.t);
-                const y = getter(pt);
-                if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-            });
-            ctx.stroke();
-            ctx.restore();
-        };
+        const visiblePts = drawComparisonTime(ctx, pal, plot, hist, windowMs);
+        if (!visiblePts) return;
+        const drawLine = (color, getter) => drawComparisonLine(ctx, plot, visiblePts, windowMs, color, getter);
 
         // SWR line (blue) — left axis
         drawLine(pal.histColors.avg, pt => yForSwr(Number.isFinite(pt.swr) ? pt.swr : 1));
@@ -516,6 +532,83 @@
         ctx.restore();
         ctx.fillStyle = pal.axisLabel;
         ctx.fillText('RL (dB)', plotX + 106, legendY);
+    };
+
+    // ─── Gain history ─────────────────────────────────────────────────────────
+
+    DWMControl.prototype._pushGainHistory = function(id, gainDb) {
+        const state = this._getGainRegistry().get(id)?.state;
+        const cfg = (this.config.gainCards || []).find(c => c.id === id);
+        if (!state || !cfg || !Number.isFinite(gainDb)) return;
+        const h = state.history;
+        const now = Date.now();
+        h.push({ t: now, gain: gainDb });
+        const cutoff = now - (cfg.historyWindowMs || 30000) * 2;
+        while (h.length > 0 && h[0].t < cutoff) h.shift();
+        if (h.length > 200000) h.shift();
+    };
+
+    // The dB axis for the points on screen: gain has no natural full scale, so it follows
+    // the data, on round steps, and never closer than 2 dB so that noise stays small.
+    DWMControl.prototype._gainHistoryAxis = function(points) {
+        let lo = Infinity;
+        let hi = -Infinity;
+        for (const pt of points) {
+            if (!Number.isFinite(pt.gain)) continue;
+            if (pt.gain < lo) lo = pt.gain;
+            if (pt.gain > hi) hi = pt.gain;
+        }
+        if (lo > hi) { lo = 0; hi = 20; }
+        if (hi - lo < 2) { const mid = (hi + lo) / 2; lo = mid - 1; hi = mid + 1; }
+        const step = [0.5, 1, 2, 5, 10, 20, 50, 100].find(s => (hi - lo) / s <= 6) || 1000;
+        const first = Math.floor(lo / step);
+        const last = Math.ceil(hi / step);
+        const ticks = [];
+        for (let n = first; n <= last; n += 1) ticks.push(n * step);
+        return { min: first * step, max: last * step, step, ticks };
+    };
+
+    DWMControl.prototype._drawGainHistory = function(id) {
+        const state = this._getGainRegistry().get(id)?.state;
+        const cfg = (this.config.gainCards || []).find(c => c.id === id);
+        if (!state || !cfg) return;
+
+        const sid = this.swrSafeId(id);
+        const histView = document.getElementById(`gain-${sid}-history-view`);
+        if (!histView || histView.style.display === 'none') return;
+        const canvas = document.getElementById(`gain-${sid}-history-canvas`);
+        if (!canvas) return;
+
+        const pal = this._getCanvasPalette();
+        const { ctx, plot } = openComparisonPlot(canvas, pal, { left: 60, right: 24, top: 30, bottom: 30 });
+        const { plotX, plotY, plotW, plotH } = plot;
+        const windowMs = cfg.historyWindowMs || 30000;
+        const axis = this._gainHistoryAxis(visibleHistory(state.history, windowMs));
+        const yForGain = db => plotY + plotH - ((db - axis.min) / (axis.max - axis.min)) * plotH;
+
+        ctx.font = HISTORY_TICK_FONT;
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        axis.ticks.forEach(v => {
+            const y = yForGain(v);
+            ctx.strokeStyle = v === 0 ? pal.plotBorder : pal.gridLine; // 0 dB: neither gain nor loss
+            ctx.lineWidth = 1;
+            ctx.beginPath(); ctx.moveTo(plotX, y); ctx.lineTo(plotX + plotW, y); ctx.stroke();
+            ctx.fillStyle = pal.axisLabel;
+            ctx.fillText(`${v > 0 ? '+' : ''}${v.toFixed(axis.step < 1 ? 1 : 0)}`, plotX - 6, y);
+        });
+        ctx.font = 'bold 11px monospace';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'bottom';
+        ctx.fillStyle = pal.axisLabelFaint;
+        ctx.fillText('Gain dB', plotX - 6, plotY - 8);
+
+        ctx.strokeStyle = pal.plotBorder;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(plotX, plotY, plotW, plotH);
+
+        const points = drawComparisonTime(ctx, pal, plot, state.history, windowMs);
+        if (points) drawComparisonLine(ctx, plot, points, windowMs, pal.histColors.avg, pt => yForGain(pt.gain));
     };
 
 })();

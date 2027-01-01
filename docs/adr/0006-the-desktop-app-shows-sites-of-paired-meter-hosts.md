@@ -43,7 +43,7 @@ A raw command typed on the card of a Meter of another Meter Host is sent by that
 
 ## Comparisons
 
-An SWR card is kept in a Site as one of its items (0005), so it is there on every device the Site is shared with. The desktop app keeps a card in the Site of its forward Meter's Meter Host once both Meters are chosen, and takes it out when the card is removed or its Meters no longer fit. It draws a card for each comparison a Site keeps, a bounded number of them, under that Site on the Control tab. Which value is compared and how the card is laid out stay in this window's settings. A Meter of this computer can be named only while this computer is a Meter Host; until then a card of its Meters is this window's own. An item of a kind this app does not draw yet is left in the Site as it is.
+An SWR or Gain card is kept in a Site as one of its items (0005), so it is there on every device the Site is shared with. The desktop app keeps a card in the Site of its first Meter's Meter Host (the forward one, or the input) once both Meters are chosen, and takes it out when the card is removed or its Meters no longer fit. It draws a card for each comparison a Site keeps, a bounded number of them, under that Site on the Control tab. Which value is compared and how the card is laid out stay in this window's settings. A Meter of this computer can be named only while this computer is a Meter Host; until then a card of its Meters is this window's own. An item of a kind this app does not draw yet is left in the Site as it is.
 
 ## Considered Options
 
