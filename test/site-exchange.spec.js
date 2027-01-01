@@ -100,7 +100,7 @@ describe('Sites shared with the Meter Hosts they name', () => {
   it('takes the later one when a Meter Host already keeps a later change', async () => {
     const a = peer(A);
     a.store.put(site(ID1, 'Renamed on a phone', [A], { rev: 5, at: 5000 }));
-    local.take(site(ID1, 'Hilltop', [A], { rev: 1, at: 1000 }));
+    local.take(site(ID1, 'Hilltop', [A], { rev: 1, at: 1000 }), A);
     local.rename(ID1, 'Renamed here'); // this window's own change, rev 2
     exchange.hear(A, [site(ID1, 'Hilltop', [A], { rev: 1, at: 1000 })]); // what it said long ago
     await tick(); await tick();
@@ -120,57 +120,152 @@ describe('Sites shared with the Meter Hosts they name', () => {
     assert.equal(own.list()[0].name, 'Renamed here');
   });
 
+  it('stops telling a Meter Host about a Site once it has been told it is out of it', async () => {
+    const a = peer(A); peer(B);
+    exchange.hear(A, []); exchange.hear(B, []);
+    local.place(host(A), { name: 'Hilltop' });
+    const id = local.list()[0].id;
+    local.place(host(B), { id });
+    await exchange.settle();
+    local.place(host(A), null);
+    await exchange.settle();
+    const toldOut = a.sent.length;
+    assert.deepEqual(a.store.list().map((s) => s.hosts.map((h) => h.k)), [[B]]);
+    // It keeps claiming the old copy; later changes are still not its business.
+    exchange.hear(A, [site(id, 'Hilltop', [A, B], { rev: 2, at: 1000 })]);
+    local.place(host(C, 'Secret'), { id });
+    local.rename(id, 'Renamed');
+    await exchange.settle();
+    assert.equal(a.sent.length, toldOut, 'nothing more of the Site reaches it');
+    assert.ok(!JSON.stringify(a.sent).includes('Secret'));
+  });
+
+  it('offers a change again when the Meter Host did not answer, and lets a slow one hold up no other', async () => {
+    const a = peer(A); const b = peer(B);
+    let release; let calls = 0;
+    a.send = () => { calls += 1; return new Promise((resolve) => { release = () => resolve({ success: false, unreachable: true }); }); };
+    exchange.hear(A, []); exchange.hear(B, []);
+    local.place(host(A), { name: 'Hilltop' });
+    local.place(host(B), { id: local.list()[0].id });
+    const run = exchange.settle();
+    await tick(); await tick();
+    assert.equal(b.store.list().length, 1, 'B has it while A has still not answered');
+    release(); await run;
+    const second = exchange.settle();
+    await tick(); await tick();
+    assert.equal(calls, 2, 'and A is offered it again');
+    release(); await second;
+  });
+
+  it('says nothing, and keeps nothing, when the Sites cannot be written', async () => {
+    const a = peer(A); const b = peer(B);
+    exchange.hear(A, []); exchange.hear(B, []);
+    const write = fs.writeFileSync;
+    fs.writeFileSync = () => { throw new Error('disk full'); };
+    try {
+      exchange.hear(A, [site(ID1, 'From A', [A, B])]);
+      await exchange.settle();
+    } finally { fs.writeFileSync = write; }
+    assert.deepEqual(local.list(), [], 'what is kept is what the file says');
+    assert.deepEqual(b.sent, []);
+    assert.deepEqual(a.sent, []);
+    assert.equal(changes, 0);
+  });
+
+  it('writes each file once for a whole list', () => {
+    const write = fs.renameSync; let writes = 0;
+    fs.renameSync = (...args) => { writes += 1; return write(...args); };
+    try {
+      exchange.hear(A, Array.from({ length: 8 }, (_, i) => site(`0000000${i}-1111-4111-8111-111111111111`, `S${i}`, [pin(String(i))], { others: [host(A)] })));
+    } finally { fs.renameSync = write; }
+    assert.equal(local.list().length, 8);
+    assert.equal(writes, 2, 'the Sites, and what is known about them');
+  });
+
   describe('a Meter Host that cannot be trusted', () => {
-    it('cannot change or remove a Site it has no part in', () => {
-      local.take(site(ID1, 'Mine', [B]));
+    it('cannot change or remove a Site it has no part in, even by writing itself into it', () => {
+      local.take(site(ID1, 'Mine', [B, C]), B);
       exchange.hear(A, [site(ID1, 'Taken over', [C], { rev: 9, at: 9000 })]);
-      assert.equal(local.list()[0].name, 'Mine');
+      exchange.hear(A, [site(ID1, 'Owned', [A], { rev: 9, at: 9000 })]);
       exchange.hear(A, [{ id: ID1, rev: 9, at: 9000, removed: true }]);
-      assert.equal(local.list().length, 1);
+      exchange.hear(A, [site(ID1, 'Joined', [A, B, C], { rev: 9, at: 9000 })]);
+      assert.deepEqual(local.list().map((s) => [s.name, s.hosts.map((h) => h.k)]), [['Mine', [B, C]]]);
       assert.equal(changes, 0);
+      // A Meter Host that is in it can: that is how this computer learns A was added.
+      exchange.hear(B, [site(ID1, 'Joined', [A, B, C], { rev: 2, at: 2000 })]);
+      assert.equal(local.list()[0].name, 'Joined');
     });
 
     it('can take itself out of a Site, and no more than the Sites it is in', () => {
-      local.take(site(ID1, 'Shared', [A, B]));
-      local.take(site(ID2, 'Other', [C]));
+      local.take(site(ID1, 'Shared', [A, B]), B);
+      local.take(site(ID2, 'Other', [C]), C);
       exchange.hear(A, [site(ID1, 'Shared', [B], { rev: 2, at: 2000 }), { id: ID2, rev: 9, at: 9000, removed: true }]);
       assert.deepEqual(local.list().map((s) => [s.name, s.hosts.map((h) => h.k)]), [['Shared', [B]], ['Other', [C]]]);
     });
 
+    it('cannot pull a Meter Host out of a Site it has no part in; that Meter Host\'s own word moves it', () => {
+      local.take(site(ID2, 'B\'s own', [B, C]), B);
+      const grab = site(ID1, 'A took B', [A, B], { rev: 3, at: 3000 });
+      exchange.hear(A, [grab]);
+      assert.deepEqual(local.list().map((s) => s.name), ['B\'s own']);
+      // B itself says it left: now A's Site can have it, without A saying so again.
+      exchange.hear(B, [site(ID2, 'B\'s own', [C], { rev: 2, at: 2000 })]);
+      assert.deepEqual(local.list().map((s) => [s.name, s.hosts.map((h) => h.k)]), [['B\'s own', [C]], ['A took B', [A, B]]]);
+    });
+
     it('cannot reach another Meter Host through this computer', async () => {
       const a = peer(A); const b = peer(B);
-      b.store.put(site(ID2, 'B\'s own', [B]));
-      local.take(site(ID2, 'B\'s own', [B]));
-      exchange.hear(B, b.store.list());
-      // A says it has a Site that takes B.
-      exchange.hear(A, [site(ID1, 'A took B', [A, B], { rev: 3, at: 3000 })]);
+      exchange.hear(B, []);
+      exchange.hear(A, [site(ID1, 'From A', [A, B], { rev: 3, at: 3000 })]);
       await exchange.settle();
-      assert.deepEqual(local.list().map((s) => s.name), ['A took B'], 'this computer shows what A said');
+      assert.deepEqual(local.list().map((s) => s.name), ['From A'], 'this computer shows what A said');
       assert.deepEqual(b.sent, [], 'but B is told nothing of it');
-      assert.deepEqual(b.store.list().map((s) => s.name), ['B\'s own']);
       assert.deepEqual(a.sent, []);
 
-      // It stays so after a restart.
-      exchange.stop();
-      local = new LocalSites({ userDataDir: dir });
-      exchange = new SiteExchange({ local, peers: () => peers, minGapMs: 0 });
-      exchange.hear(A, a.store.list()); exchange.hear(B, b.store.list());
-      await exchange.settle();
-      assert.deepEqual(b.sent, []);
-      assert.equal(fs.statSync(path.join(dir, 'sites-from-others.json')).mode & 0o777, 0o600);
+      // It stays so after a restart, and when what is known about the Sites is lost or damaged.
+      for (const damage of [() => {}, () => fs.writeFileSync(path.join(dir, 'sites-made-here.json'), '{not json'), () => fs.rmSync(path.join(dir, 'sites-made-here.json'))]) {
+        exchange.stop();
+        damage();
+        local = new LocalSites({ userDataDir: dir });
+        exchange = new SiteExchange({ local, peers: () => peers, minGapMs: 0 });
+        exchange.hear(A, a.store.list()); exchange.hear(B, b.store.list());
+        await exchange.settle();
+        assert.deepEqual(b.sent, []);
+      }
 
       // Once this window changes the Site, that change is this computer's own, and is handed on.
       local.rename(ID1, 'Renamed here');
       await exchange.settle();
-      assert.deepEqual(b.store.list().filter((s) => !s.removed).map((s) => s.name), ['Renamed here']);
+      assert.deepEqual(b.store.list().map((s) => s.name), ['Renamed here']);
+      assert.equal(fs.statSync(path.join(dir, 'sites-made-here.json')).mode & 0o777, 0o600);
     });
 
-    it('cannot leave a Site that can never be changed again', () => {
+    it('cannot fill this computer with Sites, or push out what this window removed', () => {
+      const junk = (i, extra = {}) => site(`${String(i).padStart(8, '0')}-1111-4111-8111-111111111111`, `Junk ${i}`, [pin(String.fromCharCode(97 + (i % 26)))], { others: [host(A)], ...extra });
+      exchange.hear(A, Array.from({ length: 32 }, (_, i) => junk(i)));
+      assert.equal(local.list().length, 8, 'one Meter Host brings only so many');
+      // Removing them does not make room for more: the removals count as its own too.
+      exchange.hear(A, Array.from({ length: 32 }, (_, i) => ({ id: junk(i).id, rev: 5, at: 5000, removed: true })));
+      exchange.hear(A, Array.from({ length: 32 }, (_, i) => junk(i + 40)));
+      assert.equal(local.list().length, 0);
+      assert.ok(local.entries().length <= 8);
+      // And this window can still make its own.
+      assert.equal(local.place(host(B), { name: 'Mine' }).success, true);
+    });
+
+    it('cannot leave a Site that can never be changed again, nor stop later changes being taken', () => {
       const far = Date.now() + 365 * 24 * 60 * 60 * 1000;
-      assert.deepEqual(data.sites([site(ID1, 'Stuck', [A], { rev: 1e9 })]), []);
       assert.deepEqual(data.sites([site(ID1, 'Stuck', [A], { at: far })]), []);
-      assert.deepEqual(data.sites([{ id: ID1, rev: 1e9, at: 1, removed: true }]), []);
-      assert.equal(data.sites([site(ID1, 'Fine', [A], { rev: 1e6 })]).length, 1);
+      exchange.hear(A, [site(ID1, 'Stuck', [A], { rev: 1e9 })]);
+      exchange.hear(A, [{ ...site(ID1, 'Stuck', [A]), rev: 5e6 }]);
+      assert.deepEqual(local.list(), []);
+      exchange.hear(A, [site(ID1, 'At the limit', [A, B], { rev: 1e6 })]);
+      assert.equal(local.rename(ID1, 'Still mine to change').success, true);
+      // An honest Meter Host that is a little ahead of that is still heard.
+      exchange.hear(B, [site(ID1, 'From B', [A, B], { rev: 1e6 + 5, at: 2000 })]);
+      assert.equal(local.list()[0].name, 'From B');
+      exchange.hear(B, [site(ID1, 'Far ahead', [A, B], { rev: 5e6, at: 3000 })]);
+      assert.equal(local.list()[0].name, 'From B');
     });
 
     it('is held to the number and shape of Sites a Meter Host keeps', () => {

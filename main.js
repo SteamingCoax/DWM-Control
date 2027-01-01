@@ -903,12 +903,17 @@ function getHostLinks() {
     hostLinks.on('event', (payload) => sendToWindow('paired-hosts-event', payload));
     // The Sites they keep, and when one can be written to or is gone (lib/core/site-exchange.js).
     hostLinks.on('sites', (said) => getSiteExchange().hear(said.host, said.sites));
+    const writable = new Map(); // Meter Host id -> whether it could be handed a Site when last seen
     hostLinks.on('event', (payload) => {
       const exchange = getSiteExchange();
       if (payload.type === 'hosts') exchange.lostExcept(payload.hosts.map((host) => host.id));
       if (payload.type !== 'host' || !payload.host) return;
-      if (payload.host.state !== 'connected') exchange.lost(payload.host.id);
-      else settleSites();
+      const { id, state, permissions } = payload.host;
+      const can = state === 'connected' && Boolean(permissions && permissions.sites);
+      if (state !== 'connected') exchange.lost(id);
+      // Only when it becomes writable: a Meter Host says many things that change nothing here.
+      if (can && !writable.get(id)) settleSites();
+      writable.set(id, can);
     });
     hostLinks.start();
   }
@@ -962,7 +967,18 @@ function getSiteExchange() {
       peers: () => (hostLinks ? hostLinks.sitePeers() : []),
       self: () => {
         const own = thisMeterHost();
-        return own ? { id: own.k, list: () => getCore().keptSites(), send: async (entry) => getCore().keepSite(entry) } : null;
+        if (!own) return null;
+        // What a phone put there is checked like anything another Meter Host says.
+        const { sites: checked } = require('./lib/core/host-data');
+        return {
+          id: own.k,
+          list: () => checked(getCore().keptSites()),
+          send: async (entry) => {
+            const answer = getCore().keepSite(entry);
+            const [site] = checked([answer.site]);
+            return answer.success ? { success: true } : { success: false, ...(site ? { site } : {}) };
+          },
+        };
       },
     });
     siteExchange.on('changed', () => sendToWindow('paired-hosts-event', { type: 'sites', ...sitesAnswer({ success: true }) }));
@@ -1019,6 +1035,11 @@ ipcMain.handle('paired-host-set-site', pairedHostsAnswer((hosts, { id, site }) =
 }));
 ipcMain.handle('paired-hosts-rename-site', pairedHostsAnswer((_hosts, { id, name }) => {
   const answer = sitesAnswer(getLocalSites().rename(id, name));
+  settleSites();
+  return answer;
+}));
+ipcMain.handle('paired-hosts-remove-site', pairedHostsAnswer((_hosts, { id }) => {
+  const answer = sitesAnswer(getLocalSites().remove(id));
   settleSites();
   return answer;
 }));

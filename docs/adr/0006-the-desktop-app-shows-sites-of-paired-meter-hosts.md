@@ -27,9 +27,13 @@ The desktop app does what a phone does (0005): it takes each Site a paired Meter
 
 What another Meter Host says about Sites is acted on, so it is held tighter than the phones' contract requires:
 
-- A Meter Host may change only a Site that names it, or take itself out of one. It cannot change or remove a Site it has no part in. It can still move another Meter Host into its own Site, which 0005 accepts.
+- A Meter Host may change a Site only if the Site, as kept here, already names it; writing itself into a Site does not count. It may bring new Sites that name it, a few and no more, and some room is always left for Sites made in this window.
+- A Meter Host may not take another Meter Host out of a Site it has no part in, which 0005 allows a phone to do. That Meter Host's own word, or this window, moves it.
 - A Site is handed to other Meter Hosts only as this computer's own window made it. A version that came from a Meter Host or a phone is shown here and goes no further, so one Meter Host cannot change what another keeps by way of this computer. A phone paired with both still carries it across, as 0005 describes.
+- A Meter Host that has been told a Site no longer names it is told nothing more about that Site, except that it was removed.
 - A Site whose count of changes or time would leave no room to change it again is not taken.
+- This computer's own record for phones is checked by the same rules, since a phone wrote it.
+- A Site made here that names this computer goes into that record, so every phone or browser signed in to this computer can read which other Meter Hosts the Site names: their names, addresses and key fingerprints, never a password. That is what sharing a Site means, and it happens only for a Site this computer was placed in.
 - A Meter Host named by a Site but not paired here is shown as "Not paired on this computer". The window never asks for its password there: pairing is done with the pairing code that Meter Host shows, so a name and address that arrived inside a Site cannot be used to collect a password for another computer.
 - Forgetting a Meter Host is about this computer only. The Site still names it, for everyone it is shared with.
 

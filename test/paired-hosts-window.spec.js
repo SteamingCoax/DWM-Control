@@ -50,6 +50,7 @@ beforeEach(() => {
     pairedHostForget: heard('forget', () => ({ success: true })),
     pairedHostsSites: async () => ({ success: true, sites: main.sites || [], self: main.self || null }),
     pairedHostSetSite: heard('set-site', () => ({ success: true, sites: main.sites || [], self: main.self || null })),
+    pairedHostsRemoveSite: heard('remove-site', () => ({ success: true, sites: [], self: main.self || null })),
     pairedHostsRenameSite: heard('rename-site', () => ({ success: true, sites: main.sites || [], self: main.self || null })),
     meterRename: heard('rename', () => ({ success: true, name: 'new_name' })),
     meterEnterDfu: heard('dfu', () => ({ success: true })),
@@ -439,6 +440,29 @@ describe('Settings › Network: placing a Meter Host in a Site', () => {
     emit({ type: 'sites', success: true, self: main.self, sites: [{ ...main.sites[0], name: 'Renamed elsewhere' }] });
     assert.match(list.innerHTML, /value="Renamed elsewhere"/);
     assert.deepEqual(main.calls, [], "it is told, it does not ask");
+  });
+
+  it('does not redraw, and so does not empty what is being typed, for news that changes nothing', () => {
+    list.innerHTML = 'typed';
+    emit({ type: 'sites', success: true, self: main.self, sites: JSON.parse(JSON.stringify(main.sites)) });
+    assert.equal(list.innerHTML, 'typed');
+  });
+
+  it('removes a Site only after asking, and says it is removed for everyone', async () => {
+    assert.match(list.innerHTML, /data-paired-action="remove-site" aria-label="Remove the site Hill&lt;top&gt;"/);
+    const siteRow = { getAttribute: () => 'SITE-1', querySelector: () => null };
+    const button = { getAttribute: () => 'remove-site', closest: (sel) => (sel === '[data-paired-site-id]' ? siteRow : null) };
+    const click = { target: { closest: (sel) => (sel === '[data-paired-action]' ? button : null) } };
+    let asked = '';
+    window.confirm = (text) => { asked = text; return false; };
+    main.calls.length = 0;
+    await ctl._pairedListClick(click);
+    assert.match(asked, /Remove the site Hill<top>\?[\s\S]*for everyone it is shared with/);
+    assert.deepEqual(main.calls, []);
+    window.confirm = () => true;
+    await ctl._pairedListClick(click);
+    assert.deepEqual(main.calls, [['remove-site', 'SITE-1']]);
+    assert.doesNotMatch(list.innerHTML, /data-paired-site-id/);
   });
 
   it('lists a Meter Host a Site names that is not paired here, and never asks for its password', () => {

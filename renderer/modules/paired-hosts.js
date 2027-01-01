@@ -144,7 +144,12 @@
         if (!event || typeof event !== 'object' || !this.pairedHosts) return;
         if (event.type === 'hosts') { this._pairedSubscribe(); return; }
         // A Site changed somewhere else: on a phone, or on another computer.
-        if (event.type === 'sites') { this._pairedTakeSites(event); return; }
+        // Nothing is redrawn for news that changes nothing: a redraw empties what is being typed.
+        if (event.type === 'sites') {
+            const self = event.self && typeof event.self.id === 'string' ? event.self : null;
+            if (Array.isArray(event.sites) && JSON.stringify([event.sites, self]) !== JSON.stringify([this._sites, this._selfHost])) this._pairedTakeSites(event);
+            return;
+        }
         if (event.type === 'host') {
             if (!event.host || !this.pairedHosts.has(event.host.id)) this._pairedSubscribe();
             else this._pairedApplyHost(event.host);
@@ -185,7 +190,7 @@
         if (!this._pairedAvailable()) return '';
         return `<div class="sv-props-section" id="paired-hosts">
                         <div class="sv-props-title">Other Meter Hosts</div>
-                        <p class="settings-help" id="paired-hosts-help">Show the meters of another computer running DWM Control on this window's Control tab, grouped by Meter Host and by the Site you place each one in. On that computer, open Settings › Network, turn on network access and copy its pairing code. Its own remote-control switches decide what this computer may change there.</p>
+                        <p class="settings-help" id="paired-hosts-help">Show the meters of another computer running DWM Control on this window's Control tab, grouped by Meter Host and by the Site you place each one in. On that computer, open Settings › Network, turn on network access and copy its pairing code. Its own remote-control switches decide what this computer may change there. A Site is shared with the Meter Hosts it names where their “Change sites” switch is on, so phones paired with them see the same Site: its name and its Meter Hosts' names and addresses, never a password.</p>
                         <ul class="paired-hosts-list" id="paired-hosts-list" aria-label="Paired Meter Hosts"></ul>
                         <div class="sv-props-field">
                             <label class="sv-props-label" for="paired-host-code">Pairing code</label>
@@ -247,6 +252,7 @@
                             <div class="network-inline">
                                 <label>Site name <input type="text" class="sv-props-input" data-paired-site-rename maxlength="48" value="${esc(site.name)}"></label>
                                 <button type="button" class="btn btn-secondary btn-small" data-paired-action="rename-site" aria-label="Rename the site ${esc(site.name)}">Rename</button>
+                                <button type="button" class="btn btn-secondary btn-small" data-paired-action="remove-site" aria-label="Remove the site ${esc(site.name)}">Remove</button>
                             </div>
                         </li>`).join('');
         // Meter Hosts a Site names that this computer is not paired with. They came with
@@ -450,6 +456,17 @@
             let res;
             try { res = await api().pairedHostsRenameSite(siteRow.getAttribute('data-paired-site-id'), name); } catch (error) { res = { success: false, error: error.message }; }
             this._pairedSay(res && res.success ? 'Site renamed.' : this._pairedFailureText(res));
+            this._pairedTakeSites(res);
+            return;
+        }
+        if (button?.getAttribute('data-paired-action') === 'remove-site') {
+            const siteRow = button.closest('[data-paired-site-id]');
+            const siteId = siteRow.getAttribute('data-paired-site-id');
+            const site = (this._sites || []).find(entry => entry.id === siteId);
+            if (!window.confirm(`Remove the site ${site ? site.name : ''}?\n\nIts Meter Hosts stay paired and are then in no site. The site is removed for everyone it is shared with.`)) return;
+            let res;
+            try { res = await api().pairedHostsRemoveSite(siteId); } catch (error) { res = { success: false, error: error.message }; }
+            this._pairedSay(res && res.success ? 'Site removed.' : this._pairedFailureText(res));
             this._pairedTakeSites(res);
             return;
         }
