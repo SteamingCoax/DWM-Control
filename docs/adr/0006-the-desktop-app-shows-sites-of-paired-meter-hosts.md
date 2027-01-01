@@ -13,13 +13,24 @@ The phone app groups Meter Hosts into Sites and compares Meters across them. The
 - **This computer is one of the Meter Hosts in a Site when it is set to be a Meter Host,** whether or not a Meter is plugged in. Otherwise it only shows other Meter Hosts. It is set to be one while network access is on and encrypted (Settings › Network): that is when it has a pairing code, and so a key and addresses a Site can name. There is no separate switch. With network access off, Meters plugged into it are still shown, under "This computer", but it cannot be placed in a Site.
 - **A Remote device of this computer sees only this computer's own Meters.** What this computer has paired with is never passed on.
 - **The first version views Meters, changes their settings and compares them.** Firmware update and raw commands on another Meter Host follow, until another Site can be controlled in full, on the phone as well.
-- **Sites are kept in a file on this computer,** in the shape the phone uses. A Meter Host also keeps Sites for whoever is paired with it (0005); the desktop app is one more reader of that record, and takes it up in a later step.
+- **Sites are kept in a file on this computer,** in the shape the phone uses. A Meter Host also keeps Sites for whoever is paired with it (0005), and the desktop app exchanges its Sites with the Meter Hosts they name, as a phone does.
 
 ## How another Meter Host is trusted
 
 The same way a phone trusts it (ADR 0003). The user pastes the Meter Host's pairing code and types its password once. The desktop app completes the TLS handshake, compares the server's key with the fingerprint in the code, and creates a request only on a connection that passed. A computer with another key is refused before anything is sent to it. There is no plain-text path: a Meter Host with encryption turned off shows no pairing code and cannot be paired. `lib/host-client/` implements this with Node's built-in modules only and stores nothing.
 
 The fingerprint, addresses and name are not secret and go in a file under the app's data folder. The password is typed in the window, handed to the main process once, and sealed by the operating system's keychain through Electron's `safeStorage`, together with the key fingerprint it belongs to. It is never stored in the window or sent back to it. Where there is no keychain (Linux without a keyring) it is held in memory until the app closes.
+
+## How Sites are shared
+
+The desktop app does what a phone does (0005): it takes each Site a paired Meter Host keeps that is later than its own, and hands each of its own that is later to the Meter Hosts the Site names, where their "Change sites" switch is on. This computer's own record for phones counts as one of those Meter Hosts while it is one, so a Site made on a phone paired with this computer appears in its window, and the reverse.
+
+What another Meter Host says about Sites is acted on, so it is held tighter than the phones' contract requires:
+
+- A Meter Host may change only a Site that names it, or take itself out of one. It cannot change or remove a Site it has no part in. It can still move another Meter Host into its own Site, which 0005 accepts.
+- A Site whose count of changes or time would leave no room to change it again is not taken.
+- A Meter Host named by a Site but not paired here is shown as "Not paired on this computer". The window never asks for its password there: pairing is done with the pairing code that Meter Host shows, so a name and address that arrived inside a Site cannot be used to collect a password for another computer.
+- Forgetting a Meter Host is about this computer only. The Site still names it, for everyone it is shared with.
 
 ## Considered Options
 

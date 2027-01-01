@@ -22,5 +22,5 @@ What is kept is the structure: the Site's name, its Meter Hosts as a pairing cod
 - A Meter Host belongs to one Site. When a Site that takes a Meter Host is kept, the Meter Host leaves any other Site kept there, and a Site left with nothing is marked removed. Removals are kept so that a phone still holding the Site learns of it.
 - Whoever has a Meter Host's password, with "Change sites" on, decides which other computers every paired phone lists as Meter Hosts, by key and address. A false entry cannot learn a password unless a person types that Meter Host's password for it, so the phone says where a Meter Host it did not pair itself came from before it asks. The switch stays off unless the owner trusts everyone who has the password that far.
 - The Meter Host checks every part of what it is sent and keeps a bounded number of Sites of bounded size; phones check it again on the way in.
-- The Meter Host does not connect to the other Meter Hosts a Site names. A desktop app that shows Sites would be one more reader of the same record.
+- The Meter Host does not connect to the other Meter Hosts a Site names. The desktop app is one more reader and writer of the same record, under the same switch (0006).
 - The channels and fields are additions, so the API number stays 1. A phone tells a Meter Host that keeps Sites by the `sites` switch in its permissions.
