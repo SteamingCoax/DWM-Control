@@ -651,7 +651,7 @@
     </div>
     <div class="meter-card-header-right">
       <button id="meter-${sid}-connect-btn" class="btn btn-small meter-connect-btn meter-connect-btn-${connState}" data-meter-action="${isConnected ? 'disconnect' : 'connect'}"${connState === 'updating' ? ' disabled' : ''}>${badgeText}</button>
-${remoteName ? '' : `      <button id="meter-${sid}-fw-btn" class="btn btn-secondary btn-small meter-fw-btn" data-meter-action="check-updates" ${!isConnected ? 'disabled' : ''}>Check Updates</button>
+${remoteName && !this._pairedHostAllows?.(record.remoteHost, 'firmware') ? '' : `      <button id="meter-${sid}-fw-btn" class="btn btn-secondary btn-small meter-fw-btn" data-meter-action="check-updates" ${!isConnected ? 'disabled' : ''}>Check Updates</button>
 `}      <button class="btn btn-secondary btn-small" data-meter-action="identify-meter" ${!isConnected ? 'disabled' : ''}>Identify</button>
       <button class="btn btn-secondary btn-small meter-settings-btn" data-meter-action="toggle-cfg" title="Meter configuration" aria-label="Meter configuration" aria-expanded="false">Config</button>
     </div>

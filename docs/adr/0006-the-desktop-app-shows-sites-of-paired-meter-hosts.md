@@ -37,6 +37,10 @@ What another Meter Host says about Sites is acted on, so it is held tighter than
 - A Meter Host named by a Site but not paired here is shown as "Not paired on this computer". The window never asks for its password there: pairing is done with the pairing code that Meter Host shows, so a name and address that arrived inside a Site cannot be used to collect a password for another computer.
 - Forgetting a Meter Host is about this computer only. The Site still names it, for everyone it is shared with.
 
+## Raw commands and firmware updates
+
+A raw command typed on the card of a Meter of another Meter Host is sent by that Meter Host, on the port it gave for the Meter, and its answer is passed back as text. A firmware update from such a card is done by that Meter Host on its own computer: it downloads the firmware, puts the Meter into update mode, finds it and uploads. This computer only asks for each step and shows the progress; it never sends a file, and where the file is on the other computer is not given to the window. The other Meter Host's raw commands and firmware switches decide every step, as they do for a phone. The card offers an update only while that Meter Host says its firmware switch is on, and asks before starting, because a Meter that does not restart by itself needs someone there. Update mode by hand, which ends on this computer's Firmware tab, stays refused for such a Meter.
+
 ## Comparisons
 
 An SWR card is kept in a Site as one of its items (0005), so it is there on every device the Site is shared with. The desktop app keeps a card in the Site of its forward Meter's Meter Host once both Meters are chosen, and takes it out when the card is removed or its Meters no longer fit. It draws a card for each comparison a Site keeps, a bounded number of them, under that Site on the Control tab. Which value is compared and how the card is laid out stay in this window's settings. A Meter of this computer can be named only while this computer is a Meter Host; until then a card of its Meters is this window's own. An item of a kind this app does not draw yet is left in the Site as it is.

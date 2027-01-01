@@ -56,6 +56,11 @@ beforeEach(() => {
     pairedHostsRenameSite: heard('rename-site', () => ({ success: true, sites: main.sites || [], self: main.self || null })),
     meterRename: heard('rename', () => ({ success: true, name: 'new_name' })),
     meterEnterDfu: heard('dfu', () => ({ success: true })),
+    pairedHostRawWrite: heard('raw-write', () => ({ success: true })),
+    pairedHostRawClose: heard('raw-close', () => ({ success: true })),
+    pairedHostFwDownload: heard('fw-download', () => ({ success: true })),
+    pairedHostFwDevices: heard('fw-devices', () => ({ success: true, devices: [] })),
+    pairedHostFwUpload: heard('fw-upload', () => ({ success: true })),
     openSerialPort: heard('open', () => ({ success: true })),
     writeSerial: heard('write', () => ({ success: true })),
     getLatestFirmware: heard('latest', () => ({ success: false })),
@@ -213,18 +218,98 @@ describe('Meters of another Meter Host in the window', () => {
     assert.match(options, /DWM V2  ·  cu\.usbmodemLOCAL1  \(in use\)/);
   });
 
-  it('cannot be sent raw commands or a firmware update from here', async () => {
-    main.hosts = [{ ...link(HOST), meters: [view(HOST, 'port:a')], history: {} }];
+  it('sends a raw command through the Meter\'s own Meter Host, and shows what it answers', async () => {
+    main.hosts = [{ ...link(HOST), meters: [view(HOST, 'port:a')], history: {} }, { ...link(OTHER, { name: 'Barn' }), meters: [view(OTHER, 'port:a')], history: {} }];
     await ctl.setupPairedHosts();
-    globalThis.window.confirm = () => true;
+    const debug = [];
+    ctl.appendMeterDebug = (key, way, text) => debug.push([key, way, text]);
+    document.getElementById = (id) => (/raw-command$/.test(id) ? { value: 'proto=2 type=cmd cmd=sys.fw req=1\\r\\n' } : null);
+    // Nothing is shown for a Meter no command was sent to from here.
+    emit({ type: 'raw', host: HOST, key: remoteKey(), data: 'unasked\r\n' });
+    assert.deepEqual(debug, []);
+
     await ctl.sendRawMeterCommand(remoteKey());
+    assert.deepEqual(main.calls, [['raw-write', remoteKey(), 'proto=2 type=cmd cmd=sys.fw req=1\r\n']], 'no port of this computer is opened');
+    emit({ type: 'raw', host: HOST, key: remoteKey(), data: 'proto=2 type=rsp fver=2.6.8\r\n' });
+    emit({ type: 'raw', host: OTHER, key: remoteKey(), data: 'from another Meter Host\r\n' });
+    emit({ type: 'raw', host: HOST, key: LOCAL, data: 'for this computer\'s own\r\n' });
+    assert.deepEqual(debug.filter(([, way]) => way === 'RX'), [[remoteKey(), 'RX', 'proto=2 type=rsp fver=2.6.8\r\n']]);
+
+    main.answers['raw-write'] = { success: false, notAllowed: true };
+    await ctl.sendRawMeterCommand(remoteKey());
+    assert.match(seen.status.at(-1).text, /does not allow this command/);
+    assert.equal(seen.status.at(-1).tone, 'error');
+
+    // When the Meter goes, what was open for it there is closed.
+    emit({ type: 'meters', host: HOST, meters: [] });
+    assert.deepEqual(main.calls.at(-1), ['raw-close', remoteKey()]);
+  });
+
+  it('offers a firmware update only where that Meter Host allows it, and has it do every step', async () => {
+    main.hosts = [{ ...link(HOST, { permissions: data.permissions({ firmware: true }) }), meters: [view(HOST, 'port:a', { serialNumber: 'SN1' })], history: {} }];
+    await ctl.setupPairedHosts();
+    const record = ctl.meterRegistry.get(remoteKey());
+    assert.match(ctl.renderMeterCard(record), /check-updates/);
+    emit({ type: 'host', host: { ...link(HOST), } });
+    assert.doesNotMatch(ctl.renderMeterCard(record), /check-updates/, 'its switch went off');
+
+    Object.assign(ctl, { _fwStatus() {}, _fwProgress() {}, _fwSyncButton() {}, stopMeterMonitoring() {}, _hostFixActive() {}, _fwAwaitRestart: async () => null, _fwSleep: async () => {}, isUploading: false });
+    const finished = [];
+    ctl._fwFinish = (key, ok, message) => finished.push([ok, message]);
+    const pcts = [];
+    ctl._fwProgress = (key, pct) => { if (pct) pcts.push(pct); };
+    ctl.parseProgressFromDfuOutput = (line) => (/(\d+)%/.exec(line) ? Number(/(\d+)%/.exec(line)[1]) : null);
+
+    // Entering update mode by hand would leave it waiting for an upload from this computer.
+    globalThis.window.confirm = () => true;
     await ctl.systemDfu(remoteKey());
     await ctl.enterDfuForUpdate(remoteKey());
-    await ctl.checkFirmwareUpdate(remoteKey());
-    ctl.meterRegistry.get(remoteKey()).state.fwUpdate = { version: '9.9.9', stage: 'available' };
-    await ctl.runInlineFirmwareUpdate(remoteKey());
     assert.deepEqual(main.calls, []);
-    assert.equal(seen.status.filter((s) => s.key === remoteKey() && s.tone === 'warning').length, 3);
+
+    record.state.fwUpdate = { version: '9.9.9', stage: 'available' };
+    globalThis.window.confirm = () => false;
+    await ctl.runInlineFirmwareUpdate(remoteKey());
+    assert.deepEqual(main.calls, [], 'asked first');
+
+    globalThis.window.confirm = () => true;
+    main.answers['fw-devices'] = { success: true, devices: [{ serial: 'ABC123', name: 'DFU' }] };
+    const upload = globalThis.window.electronAPI.pairedHostFwUpload;
+    globalThis.window.electronAPI.pairedHostFwUpload = async (...args) => {
+      emit({ type: 'fw-progress', host: OTHER, line: 'Download [=] 99%' });
+      emit({ type: 'fw-progress', host: HOST, line: 'Download [=] 40%' });
+      return upload(...args);
+    };
+    await ctl.runInlineFirmwareUpdate(remoteKey());
+    assert.deepEqual(main.calls, [['fw-download', remoteKey()], ['dfu', remoteKey()], ['fw-devices', remoteKey()], ['fw-upload', remoteKey(), { serial: 'ABC123', name: 'DFU' }]]);
+    assert.deepEqual(pcts, [40], 'progress from that Meter Host only');
+    assert.deepEqual(finished.map(([ok]) => ok), [true]);
+    emit({ type: 'fw-progress', host: HOST, line: 'Download [=] 80%' });
+    assert.deepEqual(pcts, [40], 'and only while it uploads');
+
+    // Its refusal ends the update and is shown.
+    main.calls.length = 0;
+    record.state.fwUpdate = { version: '9.9.9', stage: 'available' };
+    record.connectionState = 'connected';
+    main.answers['fw-download'] = { success: false, notAllowed: true, error: 'Firmware updates are off there' };
+    await ctl.runInlineFirmwareUpdate(remoteKey());
+    assert.deepEqual(main.calls, [['fw-download', remoteKey()]]);
+    assert.deepEqual(finished.at(-1), [false, 'Firmware download failed: Firmware updates are off there']);
+  });
+
+  it('looks for a flashed Meter only where it was flashed', async () => {
+    main.hosts = [
+      { ...link(HOST), meters: [view(HOST, 'port:a', { serialNumber: 'SN1' })], history: {} },
+      { ...link(OTHER, { name: 'Barn' }), meters: [view(OTHER, 'port:z', { serialNumber: 'SN1' })], history: {} },
+    ];
+    await ctl.setupPairedHosts();
+    ctl.meterRegistry.get(LOCAL).serialNumber = 'SN1';
+    ctl.meterRegistry.get(LOCAL).connectionState = 'connected';
+    const found = async (identity) => ((await ctl._fwFindReturnedMeter(identity)) || {}).key;
+    assert.equal(await found({ serialNumber: 'SN1', remoteHost: HOST }), remoteKey());
+    assert.equal(await found({ serialNumber: 'SN1', remoteHost: OTHER }), remoteKey('port:z', OTHER));
+    assert.equal(await found({ serialNumber: 'SN1' }), LOCAL, 'one flashed here is never another computer\'s');
+    ctl.meterRegistry.get(remoteKey()).connectionState = 'available';
+    assert.equal(await found({ serialNumber: 'SN1', remoteHost: HOST }), undefined);
   });
 
   it('cannot fill this computer\'s saved settings with meters that came and went', async () => {

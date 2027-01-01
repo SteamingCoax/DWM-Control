@@ -71,11 +71,20 @@
                 this.updateMeterCardUI?.(record.key);
             }
         }
-        if (!before || before.name !== host.name || before.state !== host.state || before.error !== host.error) this._hostDrawBoard();
+        // Its firmware switch decides whether its Meters' cards offer an update.
+        const allowed = (h) => Boolean(h && h.permissions && h.permissions.firmware);
+        if (!before || before.name !== host.name || before.state !== host.state || before.error !== host.error || allowed(before) !== allowed(host)) this._hostDrawBoard();
         if (!before || before.state !== host.state) {
             this.appendOutput?.(`Meter Host ${host.name}: ${host.state === 'connected' ? 'connected' : (host.error || STATE_TEXT[host.state] || host.state)}`);
         }
         this._pairedRenderList();
+    };
+
+    // Whether a Meter Host has one of its Remote-control switches on, as it last said. Only
+    // for what to offer: that Meter Host decides each request itself.
+    P._pairedHostAllows = function(id, name) {
+        const host = this.pairedHosts?.get(id);
+        return Boolean(host && host.permissions && host.permissions[name] === true);
     };
 
     // The whole picture: every paired Meter Host and its Meters.
@@ -171,6 +180,17 @@
             case 'reading': {
                 const record = this.meterRegistry.get(event.key);
                 if (record && record.remoteHost === id) this._hostOnReading(event.key, event.reading);
+                break;
+            }
+            // A meter's answer to a raw command typed on its card.
+            case 'raw': {
+                const record = this.meterRegistry.get(event.key);
+                if (record && record.remoteHost === id && record._hostRawOpen) this._controlSerialChunk?.(record, event.data);
+                break;
+            }
+            case 'fw-progress': {
+                const watching = this._fwRemoteProgress;
+                if (watching && watching.host === id && typeof event.line === 'string') watching.onLine(event.line);
                 break;
             }
             default: break;

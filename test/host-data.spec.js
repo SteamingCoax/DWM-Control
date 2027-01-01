@@ -50,7 +50,7 @@ describe('a Meter of another Meter Host', () => {
       reading: { t: 'now' }, historyEpoch: -4, lastError: 'e'.repeat(5000), extra: 'field', __proto__: { polluted: true }, constructor: 'x',
     });
     const view = data.meter(HOST, hostile);
-    assert.deepEqual(Object.keys(view).sort(), ['averagingS', 'brightness', 'commands', 'demo', 'element', 'elementProfiles', 'firmware', 'historyEpoch', 'host', 'hostKey', 'key', 'lastError', 'maxPowerW', 'name', 'portPath', 'protocolVersion', 'range', 'reading', 'serialNumber', 'state', 'uid']);
+    assert.deepEqual(Object.keys(view).sort(), ['averagingS', 'brightness', 'commands', 'demo', 'element', 'elementProfiles', 'firmware', 'historyEpoch', 'host', 'hostKey', 'hostPort', 'key', 'lastError', 'maxPowerW', 'name', 'portPath', 'protocolVersion', 'range', 'reading', 'serialNumber', 'state', 'uid']);
     assert.equal(view.name.length, 64);
     assert.doesNotMatch(view.name, /[\r\n\u0000]/);
     assert.equal(view.state, 'available');

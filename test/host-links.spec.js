@@ -10,7 +10,7 @@ const path = require('node:path');
 const { startSimServer } = require('./helpers/sim-server');
 const { waitFor } = require('./helpers/web-client');
 const { PairedHosts } = require('../lib/core/paired-hosts');
-const { HostLinks, REQUESTS } = require('../lib/core/host-links');
+const { HostLinks, REQUESTS, ACTIONS } = require('../lib/core/host-links');
 const data = require('../lib/core/host-data');
 
 const root = path.join(__dirname, '..');
@@ -75,7 +75,7 @@ describe('links to paired Meter Hosts', () => {
     const [meter] = host().meters;
     assert.equal(links.handles('meter-rename', { key: meter.key }), true);
     assert.equal(links.handles('meter-rename', { key: meter.hostKey }), false, 'a plain key is this computer\'s own');
-    assert.equal(links.handles('meter-enter-dfu', { key: meter.key }), false);
+    assert.equal(links.handles('upload-firmware', { key: meter.key }), false);
 
     const renamed = await links.request('meter-rename', { key: meter.key, name: 'tower_fwd', extra: 'dropped' });
     assert.equal(renamed.success, true, JSON.stringify(renamed));
@@ -89,12 +89,30 @@ describe('links to paired Meter Hosts', () => {
     assert.equal(refused.notAllowed, true);
   });
 
+  it('sends a raw command to a Meter there and hears its answer, as far as that Meter Host allows', async () => {
+    begin();
+    await waitFor(() => state() === 'connected' && host().meters.every((m) => m.state === 'connected'));
+    const [meter] = host().meters;
+    const read = await links.act('raw-write', { key: meter.key, data: 'proto=2 type=cmd cmd=sys.fw req=9\r\n' });
+    assert.equal(read.success, true, JSON.stringify(read));
+    await waitFor(() => events.some((e) => e.type === 'raw' && e.key === meter.key && /req=9/.test(e.data)));
+    // Its raw commands switch is off: a command it does not know is refused there.
+    const refused = await links.act('raw-write', { key: meter.key, data: 'proto=2 type=cmd cmd=zz.unknown req=10\r\n' });
+    assert.equal(refused.success, false);
+    assert.equal(refused.notAllowed, true);
+    // And so is every step of a firmware update, its firmware switch being off.
+    assert.equal((await links.act('fw-download', { key: meter.key })).success, false);
+    assert.equal((await links.act('fw-devices', { key: meter.key })).notAllowed, true);
+    assert.equal((await links.request('meter-enter-dfu', { key: meter.key })).notAllowed, true);
+    assert.equal((await links.act('raw-close', { key: meter.key })).success, true);
+  });
+
   it('sends on only the requests of the first version, rebuilt from checked fields', async () => {
     begin();
     await waitFor(() => state() === 'connected');
     const [meter] = host().meters;
-    assert.deepEqual(Object.keys(REQUESTS).sort(), ['meter-connect', 'meter-disconnect', 'meter-identify', 'meter-refresh', 'meter-rename', 'meter-restart', 'meter-save', 'meter-set-config']);
-    for (const channel of ['meter-enter-dfu', 'write-serial', 'upload-firmware', 'meters-set-rate', 'sv-ws-save', 'sites-put', '__proto__', 'constructor']) {
+    assert.deepEqual(Object.keys(REQUESTS).sort(), ['meter-connect', 'meter-disconnect', 'meter-enter-dfu', 'meter-identify', 'meter-refresh', 'meter-rename', 'meter-restart', 'meter-save', 'meter-set-config']);
+    for (const channel of ['open-serial-port', 'write-serial', 'download-latest-firmware', 'upload-firmware', 'meters-set-rate', 'sv-ws-save', 'sites-put', '__proto__', 'constructor']) {
       assert.equal((await links.request(channel, { key: meter.key })).code, 'BAD_REQUEST', channel);
     }
     assert.equal((await links.request('meter-set-config', { key: meter.key, name: 'evil', value: 1 })).code, 'BAD_REQUEST');
@@ -333,6 +351,153 @@ describe('a Meter Host that cannot be trusted with the window', () => {
     await waitFor(() => events.some((e) => e.type === 'host' && e.host.state === 'waiting'));
     assert.equal(events.find((e) => e.type === 'host' && e.host.state === 'waiting').host.retryAfter, 3600);
     links.stop();
+  });
+});
+
+describe('raw commands and firmware updates on another Meter Host', () => {
+  const HOST = 'R'.repeat(43);
+  const PORT = '/dev/cu.usbmodemTOWER1';
+  const key = data.qualify(HOST, 'port:a');
+  let links;
+  afterEach(() => { if (links) links.stop(); links = null; });
+
+  // A stand-in Meter Host with one Meter, answering as the test says.
+  async function start(answers = {}, permissions = { rawCommands: true, firmware: true }) {
+    const calls = [];
+    const script = {};
+    const paired = { list: () => ({ hosts: [{ id: HOST, name: 'Tower' }] }), get: () => ({ keyPin: HOST, port: 1, addresses: ['10.0.0.1'], name: 'Tower' }), passwordFor: () => 'pw', passwordRefused() {} };
+    const hostClient = { signInToHost: async (_host, _password, options) => {
+      script.options = options;
+      return {
+        close() {},
+        openEvents: async ({ onEvent }) => {
+          script.say = (event, payload) => onEvent({ id: 1, event, data: payload });
+          setImmediate(() => onEvent({ id: 1, event: 'remote-ready', data: { epoch: 'e1', permissions } }));
+          return { close() {} };
+        },
+        call: async (channel, arg) => {
+          if (channel === 'meters-subscribe') return { success: true, enabled: true, rateMs: 100, meters: [{ key: 'port:a', state: 'connected', portPath: PORT }, { key: 'port:b', state: 'connected', portPath: 'bad\nport' }], history: {} };
+          if (channel === 'sites-list') return { success: true, sites: [] };
+          calls.push([channel, arg]);
+          const answer = Object.prototype.hasOwnProperty.call(answers, channel) ? answers[channel] : { success: true };
+          return typeof answer === 'function' ? answer(arg, script) : answer;
+        },
+      };
+    } };
+    links = new HostLinks({ paired, hostClient, retryMs: [5] });
+    const events = [];
+    links.on('event', (payload) => events.push(payload));
+    links.start();
+    await waitFor(() => events.some((e) => e.type === 'meters'));
+    return { calls, events, script };
+  }
+  const of = (events, type) => events.filter((e) => e.type === type);
+
+  it('are the whole list of what else may be asked', async () => {
+    assert.deepEqual(Object.keys(ACTIONS).sort(), ['fw-devices', 'fw-download', 'fw-upload', 'raw-close', 'raw-write']);
+    const { calls } = await start();
+    for (const name of ['upload-firmware', 'write-serial', '__proto__', 'constructor', 'toString']) assert.equal((await links.act(name, { key, data: 'x' })).code, 'BAD_REQUEST', name);
+    assert.equal((await links.act('raw-write', { key: 'port:a', data: 'x' })).code, 'BAD_REQUEST', 'a plain key is this computer\'s own');
+    assert.equal((await links.act('raw-write', { key: data.qualify('Z'.repeat(43), 'port:a'), data: 'x' })).code, 'NO_HOST');
+    assert.deepEqual(calls, []);
+  });
+
+  it('sends a raw command to the port its Meter Host gave for the Meter, and no other', async () => {
+    const { calls, events, script } = await start();
+    // Nothing is passed on before a command was sent from here.
+    script.say('serial-data', { portPath: PORT, data: 'early\r\n' });
+    const sent = await links.act('raw-write', { key, data: 'proto=2 type=cmd cmd=sys.fw req=1\r\n', portPath: '/etc/passwd', baudRate: 1 });
+    assert.deepEqual(sent, { success: true });
+    assert.deepEqual(calls, [['open-serial-port', { portPath: PORT, baudRate: 115200 }], ['write-serial', { portPath: PORT, data: 'proto=2 type=cmd cmd=sys.fw req=1\r\n' }]]);
+    await links.act('raw-write', { key, data: 'again\r\n' });
+    assert.equal(calls.filter(([c]) => c === 'open-serial-port').length, 1, 'opened once');
+
+    script.say('serial-data', { portPath: PORT, data: 'proto=2 type=rsp fver=2.6.8\r\n' });
+    script.say('serial-data', { portPath: '/dev/other', data: 'not asked for\r\n' });
+    script.say('serial-data', { portPath: PORT, data: `a\u0000\u001b[31m<img src=x>\u202e${'x'.repeat(50000)}` });
+    script.say('serial-data', { portPath: PORT, data: { toString: () => 'x' } });
+    script.say('serial-data', 'junk');
+    const raw = of(events, 'raw');
+    assert.equal(raw.length, 2);
+    assert.deepEqual(raw[0], { type: 'raw', host: HOST, key, data: 'proto=2 type=rsp fver=2.6.8\r\n' });
+    assert.equal(raw[1].data.length <= data.LIMITS.raw, true);
+    assert.doesNotMatch(raw[1].data, /[\u0000\u001b]/);
+
+    // A Meter whose port it described badly, a command too long, and nothing at all.
+    assert.equal((await links.act('raw-write', { key: data.qualify(HOST, 'port:b'), data: 'x' })).code, 'NO_METER');
+    assert.equal((await links.act('raw-write', { key: data.qualify(HOST, 'port:zz'), data: 'x' })).code, 'NO_METER');
+    assert.equal((await links.act('raw-write', { key, data: 'x'.repeat(data.LIMITS.rawCommand + 1) })).code, 'BAD_REQUEST');
+    assert.equal((await links.act('raw-write', { key, data: { length: 3 } })).code, 'BAD_REQUEST');
+
+    assert.deepEqual(await links.act('raw-close', { key }), { success: true });
+    assert.deepEqual(calls.at(-1), ['close-serial-port', { portPath: PORT }]);
+    script.say('serial-data', { portPath: PORT, data: 'late\r\n' });
+    assert.equal(of(events, 'raw').length, 2, 'and nothing after it was closed');
+  });
+
+  it('shows that Meter Host\'s refusal, and is not drowned by its answers', async () => {
+    const { events, script } = await start({ 'write-serial': { success: false, notAllowed: true, error: 'Raw commands are off <b>' } });
+    const refused = await links.act('raw-write', { key, data: 'cmd\r\n' });
+    assert.equal(refused.success, false);
+    assert.equal(refused.notAllowed, true);
+    for (let i = 0; i < 5000; i += 1) script.say('serial-data', { portPath: PORT, data: 'flood\r\n' });
+    assert.ok(of(events, 'raw').length <= 200, String(of(events, 'raw').length));
+  });
+
+  it('lets go of what was open when the Meter goes or moves', async () => {
+    const { calls, script } = await start();
+    await links.act('raw-write', { key, data: 'cmd\r\n' });
+    script.say('meters-event', { type: 'meter', meter: { key: 'port:a', state: 'connected', portPath: '/dev/cu.usbmodemTOWER2' } });
+    await waitFor(() => calls.some(([c, a]) => c === 'close-serial-port' && a.portPath === PORT));
+    await links.act('raw-write', { key, data: 'cmd\r\n' });
+    assert.deepEqual(calls.filter(([c]) => c === 'open-serial-port').map(([, a]) => a.portPath), [PORT, '/dev/cu.usbmodemTOWER2']);
+  });
+
+  it('has the Meter Host do each step of a firmware update, and keeps its file\'s place to itself', async () => {
+    const devices = [{ serial: 'ABC123', name: 'DFU <b>', path: '1-2', extra: 1 }, { serial: '$(rm -rf)', name: 5 }, 'junk', ...Array.from({ length: 20 }, () => ({ serial: 'S' }))];
+    const { calls, events, script } = await start({
+      'download-latest-firmware': { success: true, filePath: '/home/op/fw/DWM_V2.hex', fileName: 'DWM_V2.hex', version: 'v2.7.0\n<i>', size: 5 },
+      'get-dfu-devices': { success: true, devices, output: 'x'.repeat(9999) },
+      'upload-firmware': async (_arg, s) => { s.say('upload-progress', 'Download\t[=====    ]  20%'); s.say('upload-progress', { message: 'x'.repeat(5000) }); return { success: true, output: 'secret path' }; },
+    });
+    assert.equal((await links.act('fw-upload', { key, device: { serial: 'ABC123' } })).code, 'BAD_REQUEST', 'nothing downloaded yet');
+    script.say('upload-progress', 'not uploading');
+
+    const got = await links.act('fw-download', { key });
+    assert.deepEqual(got, { success: true, version: 'v2.7.0 <i>' });
+    const found = await links.act('fw-devices', { key });
+    assert.equal(found.success, true);
+    assert.equal(found.devices.length, data.LIMITS.dfuDevices);
+    assert.deepEqual(found.devices.slice(0, 2), [{ serial: 'ABC123', name: 'DFU <b>' }, { serial: '', name: null }]);
+    assert.equal('output' in found, false);
+
+    const done = await links.act('fw-upload', { key, device: { serial: 'ABC123', path: 'x' }, hexFilePath: '/etc/passwd' });
+    assert.deepEqual(done, { success: true });
+    assert.deepEqual(calls.at(-1), ['upload-firmware', { hexFilePath: '/home/op/fw/DWM_V2.hex', deviceInfo: { serial: 'ABC123' } }]);
+    await links.act('fw-upload', { key, device: { serial: '-S evil; rm' } });
+    assert.deepEqual(calls.at(-1)[1].deviceInfo, {}, 'a serial that is not one picks nothing');
+    const progress = of(events, 'fw-progress');
+    assert.equal(progress.length, 4, 'two lines for each upload, none outside one');
+    assert.equal(progress[0].line, 'Download [=====    ]  20%');
+    assert.ok(progress[1].line.length <= data.LIMITS.progress);
+    assert.ok(script.options.timeoutMsFor['upload-firmware'] >= 120000);
+  });
+
+  it('does not take a made-up place for the file, nor an upload that is refused as done', async () => {
+    for (const filePath of ['', 'a\nb', 'x'.repeat(5000), 7, undefined]) {
+      const { calls } = await start({ 'download-latest-firmware': { success: true, filePath } });
+      assert.equal((await links.act('fw-download', { key })).code, 'HOST_FAILED');
+      assert.equal((await links.act('fw-upload', { key })).code, 'BAD_REQUEST');
+      assert.equal(calls.some(([c]) => c === 'upload-firmware'), false);
+      links.stop();
+    }
+    await start({ 'download-latest-firmware': { filePath: '/x/fw.hex' }, 'upload-firmware': { success: false, notAllowed: true, error: 'Firmware updates are off' }, 'get-dfu-devices': { success: false, notAllowed: true } });
+    await links.act('fw-download', { key });
+    const refused = await links.act('fw-upload', { key });
+    assert.equal(refused.success, false);
+    assert.equal(refused.notAllowed, true);
+    const none = await links.act('fw-devices', { key });
+    assert.deepEqual([none.success, none.notAllowed, none.devices], [false, true, []]);
   });
 });
 
