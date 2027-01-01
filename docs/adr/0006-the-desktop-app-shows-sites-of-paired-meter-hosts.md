@@ -19,7 +19,7 @@ The phone app groups Meter Hosts into Sites and compares Meters across them. The
 
 The same way a phone trusts it (ADR 0003). The user pastes the Meter Host's pairing code and types its password once. The desktop app completes the TLS handshake, compares the server's key with the fingerprint in the code, and creates a request only on a connection that passed. A computer with another key is refused before anything is sent to it. There is no plain-text path: a Meter Host with encryption turned off shows no pairing code and cannot be paired. `lib/host-client/` implements this with Node's built-in modules only and stores nothing.
 
-The fingerprint, addresses and name are not secret and go in a file under the app's data folder. The password goes in the operating system's keychain through Electron's `safeStorage`, from `main.js`, and never reaches the window.
+The fingerprint, addresses and name are not secret and go in a file under the app's data folder. The password is typed in the window, handed to the main process once, and sealed by the operating system's keychain through Electron's `safeStorage`, together with the key fingerprint it belongs to. It is never stored in the window or sent back to it. Where there is no keychain (Linux without a keyring) it is held in memory until the app closes.
 
 ## Considered Options
 

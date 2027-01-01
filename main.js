@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, safeStorage } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const { execFile } = require('child_process');
@@ -832,6 +832,61 @@ ipcMain.handle('network-get-state', async () => (network ? network.getState() : 
 ipcMain.handle('network-update', async (_event, patch) => (network ? network.update(patch || {}) : null));
 ipcMain.handle('network-set-password', async (_event, password) => (network ? network.setPassword(password) : null));
 ipcMain.handle('network-sign-out-all', async () => (network ? network.signOutAll() : null));
+
+// ─── Paired Meter Hosts (docs/adr/0006) ───────────────────────────────────
+// The other Meter Hosts this computer has been paired with. Only this window can pair,
+// rename or forget one: none of these channels is in the core, so no browser or phone
+// reaches them, and none of them answers with a password.
+
+// Passwords are sealed by the operating system's keychain. On Linux without a keyring
+// Electron falls back to a fixed key ('basic_text'), which protects nothing, so there the
+// password is kept in memory until the app closes.
+const keychain = {
+  canKeep() {
+    try {
+      if (!safeStorage.isEncryptionAvailable()) return false;
+      return !(process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text');
+    } catch (_) {
+      return false;
+    }
+  },
+  seal: (text) => safeStorage.encryptString(text),
+  open: (sealed) => safeStorage.decryptString(sealed),
+};
+
+let pairedHosts = null;
+function getPairedHosts() {
+  if (!pairedHosts) {
+    const { PairedHosts } = require('./lib/core/paired-hosts'); // loaded when first asked for
+    pairedHosts = new PairedHosts({
+      dataDir: app.getPath('userData'),
+      secrets: keychain,
+      ownKeyPin: () => {
+        const state = network ? network.getState() : null;
+        const certificate = state && state.status && state.status.certificate;
+        return certificate ? certificate.keyPin || null : null;
+      },
+    });
+  }
+  return pairedHosts;
+}
+
+function pairedHostsAnswer(work) {
+  return async (_event, arg) => {
+    try {
+      return await work(getPairedHosts(), arg && typeof arg === 'object' ? arg : {});
+    } catch (error) {
+      console.error('Paired Meter Hosts:', error && error.message);
+      return { success: false, code: 'FAILED', error: 'That did not work.' };
+    }
+  };
+}
+
+ipcMain.handle('paired-hosts-list', pairedHostsAnswer((hosts) => hosts.list()));
+ipcMain.handle('paired-host-add', pairedHostsAnswer((hosts, { code, password }) => hosts.pair(code, password)));
+ipcMain.handle('paired-host-set-password', pairedHostsAnswer((hosts, { id, password }) => hosts.setPassword(id, password)));
+ipcMain.handle('paired-host-rename', pairedHostsAnswer((hosts, { id, name }) => hosts.rename(id, name)));
+ipcMain.handle('paired-host-forget', pairedHostsAnswer((hosts, { id }) => hosts.forget(id)));
 
 // Helper functions
 function getDfuUtilPath() {

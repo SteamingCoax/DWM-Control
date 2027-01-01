@@ -116,6 +116,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
   networkSetPassword: (password) => ipcRenderer.invoke('network-set-password', password),
   networkSignOutAll: () => ipcRenderer.invoke('network-sign-out-all'),
 
+  // Other Meter Hosts this computer is paired with (docs/adr/0006). This window only:
+  // the browser bridge has none of these.
+  pairedHostsList: () => ipcRenderer.invoke('paired-hosts-list'),
+  pairedHostAdd: (code, password) => ipcRenderer.invoke('paired-host-add', { code, password }),
+  pairedHostSetPassword: (id, password) => ipcRenderer.invoke('paired-host-set-password', { id, password }),
+  pairedHostRename: (id, name) => ipcRenderer.invoke('paired-host-rename', { id, name }),
+  pairedHostForget: (id) => ipcRenderer.invoke('paired-host-forget', { id }),
+
   // Native menu action relay
   onMenuAction: (channel, callback) => {
     const MENU_CHANNELS = [
