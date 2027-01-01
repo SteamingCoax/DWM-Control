@@ -147,6 +147,23 @@ describe('paired Meter Hosts', () => {
     assert.equal((await hosts.pair({ toString: () => codeFor() }, sim.password)).code, 'NOT_A_CODE');
   });
 
+  it('says whose code it is before any password is asked for, and sends nothing', async () => {
+    const hosts = make();
+    const sessions = sim.service.server.sessions.sessions.size;
+    assert.deepEqual(hosts.readCode(`  ${codeFor()}\n`), { success: true, id: keyPin, name: 'Shack PC', known: false });
+    assert.equal(hosts.readCode('hello').code, 'NOT_A_CODE');
+    assert.equal(hosts.readCode(codeFor().replace('v=1', 'v=2')).code, 'NEWER_FORMAT');
+    assert.equal(hosts.readCode({ toString: () => codeFor() }).code, 'NOT_A_CODE');
+    assert.equal(make({ ownKeyPin: () => keyPin }).readCode(codeFor()).code, 'SELF');
+    assert.deepEqual(hosts.list().hosts, [], 'nothing is remembered');
+    assert.equal(sim.service.server.sessions.sessions.size, sessions, 'and the Meter Host heard nothing');
+    // Already paired: it says so, under the name the user knows it by.
+    await hosts.pair(codeFor(), sim.password);
+    hosts.rename(keyPin, 'Hilltop');
+    assert.deepEqual(hosts.readCode(codeFor()), { success: true, id: keyPin, name: 'Hilltop', known: true });
+    assert.ok(!JSON.stringify(hosts.readCode(codeFor())).includes(sim.password));
+  });
+
   it('does not pair this computer with itself', async () => {
     const hosts = make({ ownKeyPin: () => keyPin });
     assert.equal((await hosts.pair(codeFor(), sim.password)).code, 'SELF');
@@ -223,7 +240,7 @@ describe('paired Meter Hosts stay on this computer', () => {
   const channels = [...main.matchAll(/ipcMain\.handle\('(paired-hosts?-[a-z-]+)'/g)].map((m) => m[1]);
 
   it('are reachable from this window only: not from the core, a browser or a phone', () => {
-    assert.deepEqual(channels.sort(), ['paired-host-add', 'paired-host-forget', 'paired-host-fw-devices', 'paired-host-fw-download', 'paired-host-fw-upload', 'paired-host-raw-close', 'paired-host-raw-write', 'paired-host-rename', 'paired-host-set-password', 'paired-host-set-site', 'paired-hosts-list', 'paired-hosts-remove-site', 'paired-hosts-remove-site-item', 'paired-hosts-rename-site', 'paired-hosts-set-site-item', 'paired-hosts-sites', 'paired-hosts-subscribe']);
+    assert.deepEqual(channels.sort(), ['paired-host-add', 'paired-host-forget', 'paired-host-fw-devices', 'paired-host-fw-download', 'paired-host-fw-upload', 'paired-host-raw-close', 'paired-host-raw-write', 'paired-host-read-code', 'paired-host-rename', 'paired-host-set-password', 'paired-host-set-site', 'paired-hosts-list', 'paired-hosts-remove-site', 'paired-hosts-remove-site-item', 'paired-hosts-rename-site', 'paired-hosts-set-site-item', 'paired-hosts-sites', 'paired-hosts-subscribe']);
     for (const channel of channels) assert.equal(channel in CHANNELS, false, `${channel} is in the core`);
     for (const file of ['lib/web/client/bridge.js', 'lib/web/remote-app.js', 'lib/core/app-core.js', 'lib/web/headless.js']) {
       assert.doesNotMatch(read(file), /paired-?host/i, `${file} knows about paired Meter Hosts`);

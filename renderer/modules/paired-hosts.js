@@ -232,16 +232,7 @@
                         <p class="settings-help" id="paired-hosts-help">Show the meters of another computer running DWM Control on this window's Control tab, grouped by Meter Host and by the Site you place each one in. On that computer, open Settings › Network, turn on network access and copy its pairing code. Its own remote-control switches decide what this computer may change there. A Site is shared with the Meter Hosts it names where their “Change sites” switch is on, so phones paired with them see the same Site: its name and its Meter Hosts' names and addresses, never a password.</p>
                         <ul class="paired-hosts-list" id="paired-hosts-list" aria-label="Paired Meter Hosts"></ul>
                         <div class="sv-props-field">
-                            <label class="sv-props-label" for="paired-host-code">Pairing code</label>
-                            <input type="text" id="paired-host-code" class="sv-props-input" autocomplete="off" spellcheck="false" maxlength="2048" placeholder="dwmcontrol://pair?…" aria-describedby="paired-hosts-help">
-                        </div>
-                        <div class="sv-props-field">
-                            <label class="sv-props-label" for="paired-host-password">That computer's network password</label>
-                            <div class="network-inline">
-                                <input type="password" id="paired-host-password" class="sv-props-input" autocomplete="off" maxlength="1024" aria-describedby="paired-host-password-help">
-                                <button type="button" class="btn btn-secondary btn-small" id="paired-host-add">Pair</button>
-                            </div>
-                            <p class="settings-help" id="paired-host-password-help"></p>
+                            <button type="button" class="btn btn-secondary btn-small" id="paired-host-open-add">Add a Meter Host…</button>
                         </div>
                         <p class="settings-help" id="paired-hosts-status" role="status" aria-live="polite"></p>
                     </div>`;
@@ -388,19 +379,20 @@
             const n = records.filter(r => (r.remoteHost || null) === hostId).length;
             return `${n} ${n === 1 ? 'meter' : 'meters'}`;
         };
-        const section = (keyPin, named = null) => {
+        const section = (keyPin) => {
             if (self && keyPin === self.id) return { id: 'host:self', kind: 'host', host: null, title: 'This computer', remote: false, detail: `Meter Host · ${count(null)}` };
             const link = this.pairedHosts?.get(keyPin);
-            // A Meter Host the Site names that this computer is not paired with: shown, so
-            // the Site reads the same everywhere, and it says what is missing.
-            if (!link) return named ? { id: `host:${keyPin}`, kind: 'host', host: keyPin, title: named.n, remote: true, detail: 'Not paired on this computer' } : null;
+            // A Meter Host a Site names that this computer is not paired with is not on
+            // the board: nothing can be done with it here. It is listed in Settings ›
+            // Network › Other Meter Hosts, which is where it is paired.
+            if (!link) return null;
             const state = link.state === 'connected' ? count(keyPin) : (link.error || STATE_TEXT[link.state] || link.state);
             return { id: `host:${keyPin}`, kind: 'host', host: keyPin, title: link.name, remote: true, detail: state };
         };
         const out = [];
         const placed = new Set();
         for (const site of sites) {
-            const members = site.hosts.map(h => section(h.k, h)).filter(Boolean);
+            const members = site.hosts.map(h => section(h.k)).filter(Boolean);
             if (!members.length) continue;
             out.push({ id: `site:${site.id}`, kind: 'site', title: site.name });
             for (const member of members) { out.push(member); placed.add(member.id); }
@@ -412,6 +404,8 @@
             else if (records.some(r => !r.remoteHost)) rest.push({ id: 'host:self', kind: 'host', host: null, title: 'This computer', remote: false, detail: count(null) });
         }
         for (const link of paired) if (!placed.has(`host:${link.id}`)) rest.push(section(link.id));
+        // Only Sites of Meter Hosts that are not paired here: the board as it always was.
+        if (!out.length && !paired.length) return null;
         if (rest.length && out.length) out.push({ id: 'site:none', kind: 'site', title: 'Not in a site' });
         return out.concat(rest);
     };
@@ -494,6 +488,7 @@
         if (!Array.isArray(this._sites) || !this.config) return;
         for (const { list } of COMPARISONS) if (!Array.isArray(this.config[list])) this.config[list] = [];
         const seen = new Set(); // "<kind>:<item id>"
+        const reachable = (keyPin) => Boolean((this._selfHost && this._selfHost.id === keyPin) || this.pairedHosts?.has(keyPin));
         let changed = false;
         // One limit for all kinds together: a Site cannot fill the board with either.
         let fromSites = COMPARISONS.reduce((n, { kind, list }) => n + this.config[list].filter(cfg => cfg.item || madeFromSite(kind, cfg)).length, 0);
@@ -507,6 +502,10 @@
                 const secondKey = this._siteKeyFor(item.second);
                 const cfg = cards.find(entry => entry.item && entry.item.id === item.id);
                 if (!cfg) {
+                    // No card for Meters of a Meter Host that is not paired here: it would
+                    // have nothing to show. It is made once that Meter Host is paired (the
+                    // window reads the Sites again whenever its list of Meter Hosts changes).
+                    if (!reachable(item.first.k) || !reachable(item.second.k)) continue;
                     if (fromSites >= MAX_SITE_CARDS) continue;
                     fromSites += 1;
                     const id = `${type.kind}-site-${item.id}`;
@@ -600,39 +599,8 @@
         try { res = await api().pairedHostsList(); } catch (_) { return null; }
         if (!res || res.success !== true) return null;
         this._pairedSaved = Array.isArray(res.hosts) ? res.hosts : [];
-        const help = document.getElementById('paired-host-password-help');
-        if (help) {
-            help.textContent = res.canKeepPasswords
-                ? 'Kept in this computer\'s keychain, so it is asked for once.'
-                : 'This computer has no keychain, so the password is kept only until the app closes and is asked for again.';
-        }
         this._pairedRenderList();
         return res;
-    };
-
-    P._pairedAdd = async function() {
-        const codeEl = document.getElementById('paired-host-code');
-        const passwordEl = document.getElementById('paired-host-password');
-        const button = document.getElementById('paired-host-add');
-        if (!codeEl || !passwordEl) return;
-        const code = codeEl.value.trim();
-        const password = passwordEl.value;
-        if (!code) { this._pairedSay('Paste the pairing code from the other computer.'); return; }
-        if (!password) { this._pairedSay('Type that computer\'s network password.'); return; }
-        if (button) button.disabled = true;
-        this._pairedSay('Pairing…');
-        let res;
-        try { res = await api().pairedHostAdd(code, password); } catch (error) { res = { success: false, error: error.message }; }
-        if (button) button.disabled = false;
-        passwordEl.value = ''; // not kept in the page, whatever the outcome
-        if (res && res.success) {
-            codeEl.value = '';
-            this._pairedSay(`Paired with ${res.host?.name || 'the Meter Host'}. Its meters appear on the Control tab.`);
-            this.announce?.('Paired.');
-        } else {
-            this._pairedSay(this._pairedFailureText(res));
-        }
-        await this._refreshPairedHosts();
     };
 
     P._pairedListClick = async function(event) {
@@ -689,11 +657,142 @@
 
     P._bindPairedHosts = function() {
         if (!this._pairedAvailable()) return;
-        document.getElementById('paired-host-add')?.addEventListener('click', () => this._pairedAdd());
+        document.getElementById('paired-host-open-add')?.addEventListener('click', () => this.openAddHost());
         document.getElementById('paired-hosts-list')?.addEventListener('click', (event) => this._pairedListClick(event));
         document.getElementById('paired-hosts-list')?.addEventListener('change', (event) => this._pairedListChange(event));
-        for (const id of ['paired-host-code', 'paired-host-password']) {
-            document.getElementById(id)?.addEventListener('keydown', (event) => { if (event.key === 'Enter') this._pairedAdd(); });
+    };
+
+    // ─── Add a Meter Host: the dialog (index.html #add-host-dialog) ───────────
+    //
+    // Opened from the Control tab, where the meters are, and from Settings › Network.
+    // Two steps: the pairing code, which says whose it is without anything being sent,
+    // then that computer's password. Nothing is remembered until the password is
+    // accepted by the computer that shows the code's key (lib/core/paired-hosts.js).
+
+    const ADD_HOST_IDS = ['dialog', 'title', 'close', 'step-code', 'code', 'use-code', 'step-password', 'about', 'password', 'keep', 'back', 'connect', 'status'];
+
+    P._addHostEls = function() {
+        const els = {};
+        for (const id of ADD_HOST_IDS) els[id] = document.getElementById(id === 'dialog' ? 'add-host-dialog' : `add-host-${id}`);
+        return els.dialog && els.code && els.password ? els : null;
+    };
+
+    P._addHostSay = function(text) {
+        const el = document.getElementById('add-host-status');
+        if (el) el.textContent = text || '';
+    };
+
+    // Which step is on show: 'code' or 'password'.
+    P._addHostStep = function(step) {
+        const els = this._addHostEls();
+        if (!els) return;
+        const password = step === 'password';
+        if (els['step-code']) els['step-code'].hidden = password;
+        if (els['step-password']) els['step-password'].hidden = !password;
+        if (els.title) els.title.textContent = password && this._addHost ? `Connect to ${this._addHost.name}` : 'Add a Meter Host';
+        try { (password ? els.password : els.code).focus(); } catch (_) { /* not on screen */ }
+    };
+
+    P._addHostBind = function() {
+        if (this._addHostBound) return;
+        const els = this._addHostEls();
+        if (!els) return;
+        this._addHostBound = true;
+        const on = (el, type, handler) => el && el.addEventListener(type, handler);
+        on(els['use-code'], 'click', () => this._addHostUseCode());
+        on(els.connect, 'click', () => this._addHostConnect());
+        on(els.back, 'click', () => { this._addHostForget(); this._addHostSay(''); this._addHostStep('code'); });
+        on(els.close, 'click', () => this.closeAddHost());
+        on(els.code, 'keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); this._addHostUseCode(); } });
+        on(els.password, 'keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); this._addHostConnect(); } });
+        // Escape, or anything else that closes it: the password does not stay in the page.
+        on(els.dialog, 'close', () => this._addHostForget());
+    };
+
+    // The password, and whose code was read, are dropped. The code stays for another try.
+    P._addHostForget = function() {
+        const password = document.getElementById('add-host-password');
+        if (password) password.value = '';
+        this._addHost = null;
+    };
+
+    P.openAddHost = function() {
+        if (!this._pairedAvailable()) return false;
+        const els = this._addHostEls();
+        if (!els) return false;
+        this._addHostBind();
+        this._addHostForget();
+        els.code.value = '';
+        this._addHostSay('');
+        try {
+            if (!els.dialog.open && typeof els.dialog.showModal === 'function') els.dialog.showModal();
+        } catch (_) { /* already open */ }
+        this._addHostStep('code');
+        return true;
+    };
+
+    P.closeAddHost = function() {
+        const dialog = document.getElementById('add-host-dialog');
+        this._addHostForget();
+        try { if (dialog && dialog.open && typeof dialog.close === 'function') dialog.close(); } catch (_) { /* not open */ }
+    };
+
+    // Step one: whose code is this? Nothing is sent to that computer yet.
+    P._addHostUseCode = async function() {
+        const els = this._addHostEls();
+        if (!els || this._addHostBusy) return;
+        const code = els.code.value.trim();
+        if (!code) { this._addHostSay('Paste the pairing code from the other computer.'); return; }
+        this._addHostBusy = true;
+        let res;
+        try { res = await api().pairedHostReadCode(code); } catch (error) { res = { success: false, error: error.message }; }
+        this._addHostBusy = false;
+        if (!res || res.success !== true || typeof res.name !== 'string') { this._addHostSay(this._pairedFailureText(res)); return; }
+        this._addHost = { code, name: res.name, known: Boolean(res.known) };
+        if (els.about) {
+            els.about.textContent = res.known
+                ? `${res.name} is already paired with this computer. Type its network password to connect to it again.`
+                : `Type the network password that was set on ${res.name}. It is sent only to the computer this code belongs to.`;
         }
+        if (els.connect) els.connect.textContent = `Connect to ${res.name}`;
+        this._addHostSay('');
+        this._addHostStep('password');
+        if (els.keep) {
+            els.keep.textContent = '';
+            let list = null;
+            try { list = await api().pairedHostsList(); } catch (_) { list = null; }
+            if (list && list.success === true && this._addHost) {
+                els.keep.textContent = list.canKeepPasswords
+                    ? 'It is asked for once and kept in this computer\'s keychain.'
+                    : 'This computer has no keychain, so the password is kept only until the app closes and is asked for again.';
+            }
+        }
+    };
+
+    // Step two: the password, to that computer only.
+    P._addHostConnect = async function() {
+        const els = this._addHostEls();
+        const pending = this._addHost;
+        if (!els || !pending || this._addHostBusy) return;
+        const password = els.password.value;
+        if (!password) { this._addHostSay('Type that computer\'s network password.'); return; }
+        this._addHostBusy = true;
+        if (els.connect) els.connect.disabled = true;
+        this._addHostSay(`Connecting to ${pending.name}…`);
+        let res;
+        try { res = await api().pairedHostAdd(pending.code, password); } catch (error) { res = { success: false, error: error.message }; }
+        this._addHostBusy = false;
+        if (els.connect) els.connect.disabled = false;
+        els.password.value = ''; // not kept in the page, whatever the outcome
+        if (res && res.success) {
+            const name = res.host?.name || pending.name;
+            this.closeAddHost();
+            this.appendOutput?.(` Connected to ${name}. Its meters appear on the Control tab.`);
+            this.announce?.(`Connected to ${name}.`);
+        } else {
+            this._addHostSay(this._pairedFailureText(res));
+            try { els.password.focus(); } catch (_) { /* not on screen */ }
+        }
+        await this._refreshPairedHosts();
     };
 })();

@@ -119,6 +119,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Other Meter Hosts this computer is paired with (docs/adr/0006). This window only:
   // the browser bridge has none of these.
   pairedHostsList: () => ipcRenderer.invoke('paired-hosts-list'),
+  pairedHostReadCode: (code) => ipcRenderer.invoke('paired-host-read-code', { code }),
   pairedHostAdd: (code, password) => ipcRenderer.invoke('paired-host-add', { code, password }),
   pairedHostSetPassword: (id, password) => ipcRenderer.invoke('paired-host-set-password', { id, password }),
   pairedHostRename: (id, name) => ipcRenderer.invoke('paired-host-rename', { id, name }),

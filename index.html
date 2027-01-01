@@ -425,6 +425,36 @@
         </div>
     </dialog>
 
+    <!-- Add a Meter Host (renderer/modules/paired-hosts.js; this computer's own window only) -->
+    <dialog id="add-host-dialog" class="app-settings-dialog add-host-dialog" aria-labelledby="add-host-title">
+        <div class="app-settings-header">
+            <h2 id="add-host-title">Add a Meter Host</h2>
+            <button type="button" id="add-host-close" class="btn btn-text btn-small" aria-label="Close">✕</button>
+        </div>
+        <div class="add-host-body">
+            <div id="add-host-step-code">
+                <p class="settings-help">A Meter Host is another computer running DWM Control with meters plugged into it. Its meters appear here beside this computer's own.</p>
+                <label class="sv-props-label" for="add-host-code">Pairing code</label>
+                <input type="text" id="add-host-code" class="sv-props-input" autocomplete="off" spellcheck="false" maxlength="2048" placeholder="dwmcontrol://pair?…" aria-describedby="add-host-where add-host-status">
+                <p class="settings-help" id="add-host-where">On that computer: Settings › Network, turn network access on, then copy its pairing code and paste it here.</p>
+                <div class="add-host-actions">
+                    <button type="button" class="btn btn-primary" id="add-host-use-code">Use this code</button>
+                </div>
+            </div>
+            <div id="add-host-step-password" hidden>
+                <p class="settings-help" id="add-host-about"></p>
+                <label class="sv-props-label" for="add-host-password">Network password</label>
+                <input type="password" id="add-host-password" class="sv-props-input" autocomplete="off" maxlength="1024" aria-describedby="add-host-about add-host-keep add-host-status">
+                <p class="settings-help" id="add-host-keep"></p>
+                <div class="add-host-actions">
+                    <button type="button" class="btn btn-secondary" id="add-host-back">Use another code</button>
+                    <button type="button" class="btn btn-primary" id="add-host-connect">Connect</button>
+                </div>
+            </div>
+            <p class="settings-help add-host-status" id="add-host-status" role="status" aria-live="polite"></p>
+        </div>
+    </dialog>
+
     <div id="a11y-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
     <div id="a11y-alert" class="sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
 

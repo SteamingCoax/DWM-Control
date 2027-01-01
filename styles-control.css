@@ -1772,6 +1772,60 @@
     margin: 4px 0;
 }
 
+/* The bar above the board: add a Meter Host (this computer's own window only) */
+.meter-board-bar {
+    display: flex;
+    justify-content: flex-end;
+    padding: 8px 16px 0;
+    margin-bottom: -4px;
+}
+
+.meter-board-bar[hidden] {
+    display: none;
+}
+
+/* Add a Meter Host dialog (index.html #add-host-dialog) */
+.add-host-dialog {
+    width: min(460px, 92vw);
+    max-width: 460px;
+    margin: auto; /* the page's reset takes a dialog's own centring away */
+}
+
+.add-host-body {
+    padding: 16px 20px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.add-host-body .sv-props-input {
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.add-host-body .sv-props-label {
+    display: block;
+    margin: 6px 0 4px;
+    font-size: 0.8125rem;
+    color: var(--text-primary);
+}
+
+.add-host-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+.add-host-status {
+    min-height: 1.4em;
+    margin: 0;
+}
+
+.add-host-status:not(:empty) {
+    color: var(--text-primary);
+}
+
 /* Meter card */
 .meter-card {
     background: var(--card-bg);

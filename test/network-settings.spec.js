@@ -21,7 +21,7 @@ afterEach(() => {
 
 const IDS = ['network-host', 'network-remote', 'network-enabled', 'network-encrypt', 'network-fingerprint', 'network-status', 'network-addresses', 'network-password',
   'network-password-save', 'network-port', 'network-allow-all', 'network-sessions', 'network-sign-out-all',
-  'network-remote-summary', 'network-remote-signout', 'network-pairing', 'network-pairing-qr', ...PERMISSION_KEYS.map((k) => `network-perm-${k}`)];
+  'network-remote-summary', 'network-remote-signout', 'network-pairing', 'network-pairing-qr', 'network-pairing-code', 'network-pairing-code-help', 'network-pairing-copy', ...PERMISSION_KEYS.map((k) => `network-perm-${k}`)];
 
 // Elements for every id in the panel, with recorded event handlers.
 function buildDom() {
@@ -77,6 +77,31 @@ describe('the pairing code for the phone app', () => {
     ctl._applyNetworkState(hostState({ status: { pairing: null } }));
     assert.equal(els['network-pairing'].hidden, true);
     assert.equal(els['network-pairing-qr'].innerHTML, '');
+    assert.equal(els['network-pairing-code'].value, '');
+  });
+
+  it('gives the same code as text, and copies it for another computer', async () => {
+    const els = buildDom();
+    const ctl = makeControlStub();
+    assert.equal(await ctl._networkCopyPairingCode(), false, 'nothing to copy without a code');
+    ctl._applyNetworkState(hostState({ status: { pairing: { code: 'dwmcontrol://pair?v=1', qr } } }));
+    assert.equal(els['network-pairing-code'].value, 'dwmcontrol://pair?v=1');
+    const copied = [];
+    const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { ...(globalThis.navigator || {}), clipboard: { writeText: async (t) => { copied.push(t); } } } });
+    try {
+      assert.equal(await ctl._networkCopyPairingCode(), true);
+      assert.deepEqual(copied, ['dwmcontrol://pair?v=1']);
+      assert.match(els['network-pairing-code-help'].textContent, /^Copied\./);
+      globalThis.navigator.clipboard.writeText = async () => { throw new Error('refused'); };
+      assert.equal(await ctl._networkCopyPairingCode(), false);
+      assert.match(els['network-pairing-code-help'].textContent, /Could not copy it/);
+    } finally {
+      if (before) Object.defineProperty(globalThis, 'navigator', before); else delete globalThis.navigator;
+    }
+    const html = ctl._renderSettingsPanel('network');
+    assert.match(html, /id="network-pairing-code"[^>]*readonly/);
+    assert.match(html, /id="network-pairing-copy">Copy pairing code</);
   });
 });
 
