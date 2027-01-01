@@ -40,6 +40,7 @@ describe('loadConfig defaults', () => {
     assert.deepEqual(cfg.meterCardOrder, []);
     assert.deepEqual(cfg.boardCardOrder, []);
     assert.deepEqual(cfg.swrCards, []);
+    assert.deepEqual(cfg.gainCards, []);
     assert.deepEqual(cfg.meterCards, {});
     assert.equal(cfg.deembedPowerUnit, 'W');
     assert.equal(cfg.deembedVoltageMode, 'manual');
@@ -89,7 +90,7 @@ describe('loadConfig / saveConfig round trip', () => {
       deembedVoltageMode: 'auto',
       deembedPowerRating: 100,
       meterCardOrder: ['usbmodem:ABC'],
-      boardCardOrder: ['meter:usbmodem:ABC', 'swr:swr1'],
+      boardCardOrder: ['meter:usbmodem:ABC', 'swr:swr1', 'gain:gain1'],
       meterCards: {
         'usbmodem:ABC': {
           viewMode: 'history',
@@ -114,6 +115,9 @@ describe('loadConfig / saveConfig round trip', () => {
           cardLayout: 'both',
           historyWindowMs: 1000,
         },
+      ],
+      gainCards: [
+        { id: 'gain1', inKey: 'usbmodem:ABC', outKey: 'usbmodem:DEF', metric: 'inst', viewMode: 'history', historyWindowMs: 5000 },
       ],
       accessibility: {
         speechEnabled: false,
@@ -235,6 +239,31 @@ describe('loadConfig normalisation', () => {
     assert.equal(card.viewMode, 'gauges');
     assert.equal(card.cardLayout, 'both');
     assert.equal(card.historyWindowMs, 30000);
+  });
+
+  it('keeps good gainCards and drops what is not one, field by field', () => {
+    const SITE = '99999999-1111-4111-8111-111111111111';
+    const ITEM = 'AAAAAAAA-1111-4111-8111-111111111111';
+    globalThis.localStorage.setItem(MAIN_KEY, JSON.stringify({
+      swrCards: [{ id: 's' }],
+      gainCards: [
+        { id: 'g1', inKey: 'a', outKey: 'b', metric: 'peak', viewMode: 'history', historyWindowMs: 60000, item: { site: SITE, id: ITEM, extra: 1 }, other: 1 },
+        { id: 'g2', inKey: 7, outKey: {}, metric: '<b>', viewMode: 'gauges', historyWindowMs: -5, item: { site: SITE, id: `${ITEM}"` } },
+        { id: 'g3', item: { site: 'x', id: ITEM } }, { id: 'g4', item: 'x' },
+        { inKey: 'a' }, { id: 42 }, { id: '' }, null, 'not-an-object',
+      ],
+    }));
+    const cfg = ctl.loadConfig();
+    const plain = { inKey: null, outKey: null, metric: 'avg', viewMode: 'readout', historyWindowMs: 30000 };
+    assert.deepEqual(cfg.gainCards, [
+      { id: 'g1', item: { site: SITE, id: ITEM }, inKey: 'a', outKey: 'b', metric: 'peak', viewMode: 'history', historyWindowMs: 60000 },
+      { id: 'g2', ...plain }, { id: 'g3', ...plain }, { id: 'g4', ...plain },
+    ]);
+    assert.deepEqual(cfg.boardCardOrder, ['swr:s', 'gain:g1', 'gain:g2', 'gain:g3', 'gain:g4']);
+    globalThis.localStorage.setItem(MAIN_KEY, JSON.stringify({ gainCards: 'x', boardCardOrder: ['meter:a'] }));
+    assert.deepEqual(ctl.loadConfig().gainCards, []);
+    globalThis.localStorage.setItem(MAIN_KEY, JSON.stringify({ gainCards: [{ id: 'g' }], boardCardOrder: ['meter:a'] }));
+    assert.deepEqual(ctl.loadConfig().boardCardOrder, ['meter:a', 'gain:g']);
   });
 
   it('discards swrCards entries without a valid string id', () => {

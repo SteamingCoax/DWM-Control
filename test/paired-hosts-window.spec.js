@@ -56,6 +56,11 @@ beforeEach(() => {
     pairedHostsRenameSite: heard('rename-site', () => ({ success: true, sites: main.sites || [], self: main.self || null })),
     meterRename: heard('rename', () => ({ success: true, name: 'new_name' })),
     meterEnterDfu: heard('dfu', () => ({ success: true })),
+    pairedHostRawWrite: heard('raw-write', () => ({ success: true })),
+    pairedHostRawClose: heard('raw-close', () => ({ success: true })),
+    pairedHostFwDownload: heard('fw-download', () => ({ success: true })),
+    pairedHostFwDevices: heard('fw-devices', () => ({ success: true, devices: [] })),
+    pairedHostFwUpload: heard('fw-upload', () => ({ success: true })),
     openSerialPort: heard('open', () => ({ success: true })),
     writeSerial: heard('write', () => ({ success: true })),
     getLatestFirmware: heard('latest', () => ({ success: false })),
@@ -213,18 +218,124 @@ describe('Meters of another Meter Host in the window', () => {
     assert.match(options, /DWM V2  ·  cu\.usbmodemLOCAL1  \(in use\)/);
   });
 
-  it('cannot be sent raw commands or a firmware update from here', async () => {
+  it('sends a raw command through the Meter\'s own Meter Host, and shows what it answers', async () => {
+    main.hosts = [{ ...link(HOST), meters: [view(HOST, 'port:a')], history: {} }, { ...link(OTHER, { name: 'Barn' }), meters: [view(OTHER, 'port:a')], history: {} }];
+    await ctl.setupPairedHosts();
+    const debug = [];
+    ctl.appendMeterDebug = (key, way, text) => debug.push([key, way, text]);
+    document.getElementById = (id) => (/raw-command$/.test(id) ? { value: 'proto=2 type=cmd cmd=sys.fw req=1\\r\\n' } : null);
+    // Nothing is shown for a Meter no command was sent to from here.
+    emit({ type: 'raw', host: HOST, key: remoteKey(), data: 'unasked\r\n' });
+    assert.deepEqual(debug, []);
+
+    await ctl.sendRawMeterCommand(remoteKey());
+    assert.deepEqual(main.calls, [['raw-write', remoteKey(), 'proto=2 type=cmd cmd=sys.fw req=1\r\n']], 'no port of this computer is opened');
+    emit({ type: 'raw', host: HOST, key: remoteKey(), data: 'proto=2 type=rsp fver=2.6.8\r\n' });
+    emit({ type: 'raw', host: OTHER, key: remoteKey(), data: 'from another Meter Host\r\n' });
+    emit({ type: 'raw', host: HOST, key: LOCAL, data: 'for this computer\'s own\r\n' });
+    assert.deepEqual(debug.filter(([, way]) => way === 'RX'), [[remoteKey(), 'RX', 'proto=2 type=rsp fver=2.6.8\r\n']]);
+
+    main.answers['raw-write'] = { success: false, notAllowed: true };
+    await ctl.sendRawMeterCommand(remoteKey());
+    assert.match(seen.status.at(-1).text, /does not allow this command/);
+    assert.equal(seen.status.at(-1).tone, 'error');
+
+    // When the Meter goes, what was open for it there is closed.
+    emit({ type: 'meters', host: HOST, meters: [] });
+    assert.deepEqual(main.calls.at(-1), ['raw-close', remoteKey()]);
+  });
+
+  it('does not hold or search more and more of an answer that has no end', async () => {
     main.hosts = [{ ...link(HOST), meters: [view(HOST, 'port:a')], history: {} }];
     await ctl.setupPairedHosts();
+    const record = ctl.meterRegistry.get(remoteKey());
+    record._hostRawOpen = true;
+    for (let i = 0; i < 400; i += 1) emit({ type: 'raw', host: HOST, key: remoteKey(), data: 'x'.repeat(4096) });
+    assert.ok(record.state.serialBuffer.length <= 8192, String(record.state.serialBuffer.length));
+    let handled = 0;
+    ctl.handleControlSerialLine = () => { handled += 1; };
+    emit({ type: 'raw', host: HOST, key: remoteKey(), data: 'proto=2 type=err\n'.repeat(240) });
+    assert.ok(handled <= 50, String(handled));
+  });
+
+  it('keeps nothing of a Meter Host that is forgotten during an update', async () => {
+    main.hosts = [{ ...link(HOST), meters: [view(HOST, 'port:a')], history: {} }];
+    await ctl.setupPairedHosts();
+    const record = ctl.meterRegistry.get(remoteKey());
+    record.state.fwUpdate = { stage: 'uploading', dfuSent: true, version: '9.9.9' };
+    ctl._fwRemoteProgress = { host: HOST, onLine() {} };
+    main.hosts = [];
+    emit({ type: 'hosts' });
+    await sleep(20);
+    assert.deepEqual(keys(), [LOCAL]);
+    assert.equal(ctl._fwRemoteProgress, null);
+  });
+
+  it('offers a firmware update only where that Meter Host allows it, and has it do every step', async () => {
+    main.hosts = [{ ...link(HOST, { permissions: data.permissions({ firmware: true }) }), meters: [view(HOST, 'port:a', { serialNumber: 'SN1' })], history: {} }];
+    await ctl.setupPairedHosts();
+    const record = ctl.meterRegistry.get(remoteKey());
+    assert.match(ctl.renderMeterCard(record), /check-updates/);
+    emit({ type: 'host', host: { ...link(HOST), } });
+    assert.doesNotMatch(ctl.renderMeterCard(record), /check-updates/, 'its switch went off');
+
+    Object.assign(ctl, { _fwStatus() {}, _fwProgress() {}, _fwSyncButton() {}, stopMeterMonitoring() {}, _hostFixActive() {}, _fwAwaitRestart: async () => null, _fwSleep: async () => {}, isUploading: false });
+    const finished = [];
+    ctl._fwFinish = (key, ok, message) => finished.push([ok, message]);
+    const pcts = [];
+    ctl._fwProgress = (key, pct) => { if (pct) pcts.push(pct); };
+    ctl.parseProgressFromDfuOutput = (line) => (/(\d+)%/.exec(line) ? Number(/(\d+)%/.exec(line)[1]) : null);
+
+    // Entering update mode by hand would leave it waiting for an upload from this computer.
     globalThis.window.confirm = () => true;
-    await ctl.sendRawMeterCommand(remoteKey());
     await ctl.systemDfu(remoteKey());
     await ctl.enterDfuForUpdate(remoteKey());
-    await ctl.checkFirmwareUpdate(remoteKey());
-    ctl.meterRegistry.get(remoteKey()).state.fwUpdate = { version: '9.9.9', stage: 'available' };
-    await ctl.runInlineFirmwareUpdate(remoteKey());
     assert.deepEqual(main.calls, []);
-    assert.equal(seen.status.filter((s) => s.key === remoteKey() && s.tone === 'warning').length, 3);
+
+    record.state.fwUpdate = { version: '9.9.9', stage: 'available' };
+    globalThis.window.confirm = () => false;
+    await ctl.runInlineFirmwareUpdate(remoteKey());
+    assert.deepEqual(main.calls, [], 'asked first');
+
+    globalThis.window.confirm = () => true;
+    main.answers['fw-devices'] = { success: true, devices: [{ serial: 'ABC123', name: 'DFU' }] };
+    const upload = globalThis.window.electronAPI.pairedHostFwUpload;
+    globalThis.window.electronAPI.pairedHostFwUpload = async (...args) => {
+      emit({ type: 'fw-progress', host: OTHER, line: 'Download [=] 99%' });
+      emit({ type: 'fw-progress', host: HOST, line: 'Download [=] 40%' });
+      return upload(...args);
+    };
+    await ctl.runInlineFirmwareUpdate(remoteKey());
+    assert.deepEqual(main.calls, [['fw-download', remoteKey()], ['dfu', remoteKey()], ['fw-devices', remoteKey()], ['fw-upload', remoteKey(), { serial: 'ABC123', name: 'DFU' }]]);
+    assert.deepEqual(pcts, [40], 'progress from that Meter Host only');
+    assert.deepEqual(finished.map(([ok]) => ok), [true]);
+    emit({ type: 'fw-progress', host: HOST, line: 'Download [=] 80%' });
+    assert.deepEqual(pcts, [40], 'and only while it uploads');
+
+    // Its refusal ends the update and is shown.
+    main.calls.length = 0;
+    record.state.fwUpdate = { version: '9.9.9', stage: 'available' };
+    record.connectionState = 'connected';
+    main.answers['fw-download'] = { success: false, notAllowed: true, error: 'Firmware updates are off there' };
+    await ctl.runInlineFirmwareUpdate(remoteKey());
+    assert.deepEqual(main.calls, [['fw-download', remoteKey()]]);
+    assert.deepEqual(finished.at(-1), [false, 'Firmware download failed: Firmware updates are off there']);
+  });
+
+  it('looks for a flashed Meter only where it was flashed', async () => {
+    main.hosts = [
+      { ...link(HOST), meters: [view(HOST, 'port:a', { serialNumber: 'SN1' })], history: {} },
+      { ...link(OTHER, { name: 'Barn' }), meters: [view(OTHER, 'port:z', { serialNumber: 'SN1' })], history: {} },
+    ];
+    await ctl.setupPairedHosts();
+    ctl.meterRegistry.get(LOCAL).serialNumber = 'SN1';
+    ctl.meterRegistry.get(LOCAL).connectionState = 'connected';
+    const found = async (identity) => ((await ctl._fwFindReturnedMeter(identity)) || {}).key;
+    assert.equal(await found({ serialNumber: 'SN1', remoteHost: HOST }), remoteKey());
+    assert.equal(await found({ serialNumber: 'SN1', remoteHost: OTHER }), remoteKey('port:z', OTHER));
+    assert.equal(await found({ serialNumber: 'SN1' }), LOCAL, 'one flashed here is never another computer\'s');
+    ctl.meterRegistry.get(remoteKey()).connectionState = 'available';
+    assert.equal(await found({ serialNumber: 'SN1', remoteHost: HOST }), undefined);
   });
 
   it('cannot fill this computer\'s saved settings with meters that came and went', async () => {
@@ -263,9 +374,18 @@ describe('Meters of another Meter Host in the window', () => {
   });
 
   it('cannot stand in for a meter in a drawing by giving its id', () => {
+    const record = (key, extra) => [key, { key, apiUid: 'UID1', friendlyName: 'tower_fwd', connectionState: 'connected', state: {}, ...extra }];
+    const remoteKey = `host:${HOST}|usbmodem:R1`;
+    // The other computer's Meter comes first and reports this computer's Meter's id.
+    ctl.meterRegistry = new Map([record(remoteKey, { remoteHost: HOST }), record(LOCAL)]);
+    assert.equal(ctl._svBoundMeter({ deviceUid: 'UID1' })[0], LOCAL);
+    ctl.meterRegistry.delete(LOCAL);
+    assert.equal(ctl._svBoundMeter({ deviceUid: 'UID1' }), null);
+    // Only its key, which carries the Meter Host's key pin, names it.
+    assert.equal(ctl._svBoundMeter({ deviceKey: remoteKey })[0], remoteKey);
+    // And no other code in the drawing looks a Meter up for itself.
     const source = fs.readFileSync(path.join(root, 'renderer/modules/site-view.js'), 'utf8');
-    assert.equal(source.match(/meterRegistry\.(entries|values)\(\)/g).length, 1, 'every lookup goes through ownMeters');
-    assert.match(source, /const ownMeters = \(\) => \[\.\.\.window\.dwm\.meterRegistry\.entries\(\)\]\.filter\(\(\[, record\]\) => !record\.remoteHost\);/);
+    assert.equal(source.match(/\.meterRegistry\b/g).length, 2, 'only _svBoundMeter and _svMeterChoices read the registry');
   });
 
   it('are not there at all in a browser or phone signed in to this computer', async () => {
@@ -529,8 +649,9 @@ describe('comparisons kept in a Site', () => {
   it('draws a card for each comparison a Site keeps, in that Site, and leaves other kinds alone', () => {
     emit({ type: 'sites', success: true, self: main.self, sites: [site([
       item(ITEM, { k: HOST, m: 'port:a' }, { k: HOST, m: 'port:b' }),
-      item('BBBBBBBB-1111-4111-8111-111111111111', { k: HOST, m: 'port:a' }, { k: HOST, m: 'port:b' }, 'gain'),
+      item('BBBBBBBB-1111-4111-8111-111111111111', { k: HOST, m: 'port:a' }, { k: HOST, m: 'port:b' }, 'later'),
     ])] });
+    assert.deepEqual(ctl.config.gainCards, []);
     assert.deepEqual(ctl.config.swrCards, [{ id: `swr-site-${ITEM}`, fwdKey: remoteKey('port:a'), refKey: remoteKey('port:b'), fwdMetric: 'avg', refMetric: 'avg', item: { site: SITE, id: ITEM } }]);
     ctl.config.swrCards.push({ id: 'swr-mine', fwdKey: null, refKey: null });
     ctl.config.boardCardOrder.push('swr:swr-mine');
@@ -542,7 +663,7 @@ describe('comparisons kept in a Site', () => {
     assert.deepEqual([ctl.config.swrCards[0].fwdKey, ctl.config.swrCards[0].refKey, ctl.config.swrCards[0].fwdMetric], [remoteKey('port:b'), LOCAL, 'peak']);
   });
 
-  it('removes the card when the comparison was removed elsewhere, and keeps it when the Site itself is gone', () => {
+  it('removes the card when the comparison was removed elsewhere, and with its Site when the Site made it', () => {
     const one = [item(ITEM, { k: HOST, m: 'port:a' }, { k: HOST, m: 'port:b' })];
     emit({ type: 'sites', success: true, self: main.self, sites: [site(one)] });
     main.calls.length = 0;
@@ -552,7 +673,26 @@ describe('comparisons kept in a Site', () => {
 
     emit({ type: 'sites', success: true, self: main.self, sites: [site(one)] });
     emit({ type: 'sites', success: true, self: main.self, sites: [] });
-    assert.deepEqual(ctl.config.swrCards.map((c) => [c.id, c.item]), [[`swr-site-${ITEM}`, undefined]], 'it stays, as this window\'s own');
+    assert.deepEqual(ctl.config.swrCards, [], 'a card the Site made is not left behind');
+
+    // A card the user added here, and the Site only kept, stays as this window's own.
+    ctl.config.swrCards = [{ id: 'swr-1', fwdKey: remoteKey('port:a'), refKey: remoteKey('port:b'), item: { site: SITE, id: ITEM } }];
+    emit({ type: 'sites', success: true, self: main.self, sites: [site(one)] });
+    emit({ type: 'sites', success: true, self: main.self, sites: [] });
+    assert.deepEqual(ctl.config.swrCards.map((c) => [c.id, c.item]), [['swr-1', undefined]]);
+  });
+
+  it('cannot be made to leave cards behind by Sites that come and go', () => {
+    // Comparisons of Meters that are not there, in Sites that change every time.
+    for (let round = 0; round < 30; round += 1) {
+      const items = Array.from({ length: 16 }, (_, i) => item(`${String(round * 16 + i).padStart(8, '0')}-1111-4111-8111-111111111111`, { k: HOST, m: `nope${i}` }, { k: HOST, m: 'port:b' }, i % 2 ? 'gain' : 'swr'));
+      const sites = round % 3 === 2 ? [] : [0, 1, 2].map((n) => ({ ...site(items.map((it) => ({ ...it, id: it.id.replace(/^0/, String(n)) })), [HOST]), id: `${n}${String(round).padStart(7, '0')}-1111-4111-8111-111111111111` }));
+      emit({ type: 'sites', success: true, self: main.self, sites });
+      assert.ok(ctl.config.swrCards.length + (ctl.config.gainCards || []).length <= 32, `round ${round}`);
+    }
+    emit({ type: 'sites', success: true, self: main.self, sites: [] });
+    assert.deepEqual([ctl.config.swrCards.length, (ctl.config.gainCards || []).length], [0, 0]);
+    assert.equal(ctl.config.boardCardOrder.filter((t) => /-site-/.test(t)).length, 0, 'nor their places on the board');
   });
 
   it('draws only so many, however many a Site lists, and draws what a Site says as text', () => {
@@ -602,6 +742,76 @@ describe('comparisons kept in a Site', () => {
     main.calls.length = 0;
     await ctl._siteItemSave({ id: 'swr-2', fwdKey: remoteKey('port:a'), refKey: LOCAL });
     assert.deepEqual(main.calls, []);
+  });
+
+  const GAIN = 'CCCCCCCC-1111-4111-8111-111111111111';
+  const gain = (first, second, id = GAIN) => item(id, first, second, 'gain');
+  const sitesSay = (...sites) => emit({ type: 'sites', success: true, self: main.self, sites });
+
+  it('draws a Gain card for a gain item beside the SWR cards, follows it, and removes it', () => {
+    sitesSay(site([gain({ k: HOST, m: 'port:a' }, { k: HOST, m: 'port:b' }), item(ITEM, { k: HOST, m: 'port:a' }, { k: HOST, m: 'port:b' })]));
+    assert.deepEqual(ctl.config.gainCards, [{ id: `gain-site-${GAIN}`, inKey: remoteKey('port:a'), outKey: remoteKey('port:b'), metric: 'avg', item: { site: SITE, id: GAIN } }]);
+    ctl.config.gainCards.push({ id: 'gain-mine', inKey: null, outKey: null });
+    ctl.config.boardCardOrder.push('gain:gain-mine');
+    assert.deepEqual(shape(), ['# Hilltop', '- Tower', 'meter:remote|port:a', 'meter:remote|port:b', `swr:swr-site-${ITEM}`, `gain:gain-site-${GAIN}`,
+      '# Not in a site', '- This computer', `meter:${LOCAL}`, '# Comparisons', 'gain:gain-mine']);
+
+    ctl.config.gainCards[0].metric = 'peak';
+    sitesSay(site([gain({ k: SELF, m: LOCAL }, { k: HOST, m: 'port:b' })], [HOST, SELF]));
+    const [followed] = ctl.config.gainCards;
+    assert.deepEqual([followed.inKey, followed.outKey, followed.metric], [LOCAL, remoteKey('port:b'), 'peak']);
+    assert.deepEqual(ctl.config.swrCards, [], 'the SWR item left the Site');
+
+    main.calls.length = 0;
+    sitesSay(site([], [HOST, SELF]));
+    assert.deepEqual(ctl.config.gainCards.map((c) => c.id), ['gain-mine']);
+    assert.ok(!ctl.config.boardCardOrder.includes(`gain:gain-site-${GAIN}`));
+    assert.deepEqual(main.calls, [], 'the Site is not told what it already said');
+  });
+
+  it('takes a Gain card a Site made away with the Site, and keeps one the user added', () => {
+    sitesSay(site([gain({ k: HOST, m: 'port:a' }, { k: HOST, m: 'port:b' })]));
+    sitesSay();
+    assert.deepEqual(ctl.config.gainCards, []);
+    ctl.config.gainCards = [{ id: 'gain-1', inKey: remoteKey('port:a'), outKey: remoteKey('port:b'), metric: 'avg', item: { site: SITE, id: GAIN } }];
+    sitesSay(site([gain({ k: HOST, m: 'port:a' }, { k: HOST, m: 'port:b' })]));
+    sitesSay();
+    assert.deepEqual(ctl.config.gainCards.map((c) => [c.id, c.item]), [['gain-1', undefined]]);
+  });
+
+  it('an item that changes kind under the same id changes card', () => {
+    sitesSay(site([item(ITEM, { k: HOST, m: 'port:a' }, { k: HOST, m: 'port:b' })]));
+    sitesSay(site([gain({ k: HOST, m: 'port:a' }, { k: HOST, m: 'port:b' }, ITEM)]));
+    assert.deepEqual([ctl.config.swrCards.length, ctl.config.gainCards.length], [0, 1]);
+  });
+
+  it('counts both kinds against one limit', () => {
+    const items = Array.from({ length: 40 }, (_, i) => item(`${String(i).padStart(8, '0')}-1111-4111-8111-111111111111`, { k: HOST, m: 'port:a' }, { k: HOST, m: 'port:b' }, i % 2 ? 'gain' : 'swr'));
+    sitesSay(site(items));
+    assert.deepEqual([ctl.config.swrCards.length, ctl.config.gainCards.length], [16, 16]);
+    sitesSay(site(items));
+    assert.equal(ctl.config.swrCards.length + ctl.config.gainCards.length, 32);
+  });
+
+  it('keeps a Gain card in the Site of its input Meter, input first, and takes it out with the card', async () => {
+    const cfg = { id: 'gain-1', inKey: null, outKey: null, metric: 'avg' };
+    ctl.config.gainCards = [cfg];
+    ctl._handleGainCardChange('gain-1', 'inKey', remoteKey('port:a'));
+    await sleep(5);
+    assert.deepEqual(main.calls, [], 'one Meter is not a comparison yet');
+    main.sites = [site([gain({ k: HOST, m: 'port:a' }, { k: SELF, m: LOCAL }, ITEM)])];
+    ctl._handleGainCardChange('gain-1', 'outKey', LOCAL);
+    await sleep(5);
+    assert.deepEqual(main.calls, [['set-item', SITE, { id: undefined, kind: 'gain', first: { k: HOST, m: 'port:a' }, second: { k: SELF, m: LOCAL } }]]);
+    assert.deepEqual(ctl.config.gainCards, [{ id: 'gain-1', inKey: remoteKey('port:a'), outKey: LOCAL, metric: 'avg', item: { site: SITE, id: ITEM } }], 'one card, not two');
+    assert.deepEqual(ctl.config.swrCards, []);
+
+    main.calls.length = 0;
+    main.sites = [site([])];
+    ctl.removeGainCard('gain-1');
+    await sleep(5);
+    assert.deepEqual(main.calls, [['remove-item', SITE, ITEM]]);
+    assert.deepEqual(ctl.config.gainCards, []);
   });
 
   it('a saved card keeps its place in a Site across a restart only when both ids are ids', () => {

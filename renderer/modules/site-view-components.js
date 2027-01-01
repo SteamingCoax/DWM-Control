@@ -158,7 +158,7 @@
                 const isReverse = node.props?.measureType === 'reverse';
                 const dirLabel  = isReverse ? 'REFLECTED' : 'FORWARD';
                 const ptLabel   = { inst: 'INST', avg: 'AVG', peak: 'PEP', max: 'MAX', min: 'MIN', dev: 'DEV' }[node.props?.powerType || 'avg'] || 'AVG';
-                const devName   = node.props?.deviceName || (node.props?.deviceUid ? '' : 'Unlinked');
+                const devName   = node.props?.deviceName || (node.props?.deviceUid || node.props?.deviceKey ? '' : 'Unlinked');
                 return `
                     <rect class="sv-node-body" x="0" y="0" width="${w}" height="${h}" rx="4"/>
                     <text class="sv-meter-dir" x="${w*0.5}" y="${h*0.26}" text-anchor="middle" font-size="10">${_esc(dirLabel)} · ${_esc(ptLabel)}</text>
@@ -662,8 +662,8 @@
                 const w = this.width, h = this.height;
                 const mode      = node.props?.displayMode || 'rl';
                 const modeLabel = mode === 'swr' ? 'SWR' : 'Return Loss';
-                const fwdName   = node.props?.fwdDeviceName || (node.props?.fwdDeviceUid ? '' : 'Unlinked');
-                const rflName   = node.props?.rflDeviceName || (node.props?.rflDeviceUid ? '' : 'Unlinked');
+                const fwdName   = node.props?.fwdDeviceName || (node.props?.fwdDeviceUid || node.props?.fwdDeviceKey ? '' : 'Unlinked');
+                const rflName   = node.props?.rflDeviceName || (node.props?.rflDeviceUid || node.props?.rflDeviceKey ? '' : 'Unlinked');
                 return `
                     <rect class="sv-node-body" x="0" y="0" width="${w}" height="${h}" rx="4"/>
                     <text class="sv-meter-dir" x="${w*0.5}" y="${h*0.20}" text-anchor="middle" font-size="10">${_esc(modeLabel)}</text>
@@ -695,7 +695,7 @@
 
         let props = {};
         if (type === 'attenuator')   props = { attenuationDb: 3, gainPowerType: 'avg' };
-        if (type === 'dwm-meter')    props = { deviceUid: null, deviceName: null, measureType: 'forward', powerType: 'avg' };
+        if (type === 'dwm-meter')    props = { deviceUid: null, deviceKey: null, deviceName: null, measureType: 'forward', powerType: 'avg' };
         if (type === 'amplifier')    props = { gainDb: null, gainPowerType: 'avg' };
         if (type === 'transmitter')  props = { powerW: null, freqMHz: null };
         if (type === 'filter')       props = { filterType: 'lowpass', gainPowerType: 'avg', freqMHz: null, bandwidthMHz: null };
@@ -705,7 +705,7 @@
         if (type === 'combiner') props = { numPorts: 2 };
         if (type === 'splitter') props = { numPorts: 2 };
         if (type === 'antenna')      props = { freqMHz: null };
-        if (type === 'return-loss')  props = { fwdDeviceUid: null, fwdDeviceName: null, rflDeviceUid: null, rflDeviceName: null, displayMode: 'rl' };
+        if (type === 'return-loss')  props = { fwdDeviceUid: null, fwdDeviceKey: null, fwdDeviceName: null, rflDeviceUid: null, rflDeviceKey: null, rflDeviceName: null, displayMode: 'rl' };
         if (type === 'tx-line')      props = { lengthFt: null };
         if (type === 'receiver')     props = { freqMHz: null };
         if (type === 'analyzer')     props = { startFreqMHz: null, stopFreqMHz: null };

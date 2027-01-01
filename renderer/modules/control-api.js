@@ -8,6 +8,9 @@
     // Only for raw commands: the host reads the meters (host-meters.js), so the one thing
     // that arrives here is the reply to something typed into a card's raw command box.
 
+    const RAW_LINE_MAX = 8192;
+    const RAW_LINES_AT_ONCE = 50;
+
     DWMControl.prototype.attachDeviceControlSerialListener = function() {
         if (this._serialListenerAttached || !window.electronAPI || !window.electronAPI.onSerialData) return;
         window.electronAPI.onSerialData((portPath, data) => {
@@ -19,17 +22,26 @@
     DWMControl.prototype.handleControlSerialData = function(portPath, data) {
         if (typeof data !== 'string' || !data) return;
 
-        const record = this.getMeterRecordByPortPath(portPath);
-        if (!record || !record.state) return;
+        this._controlSerialChunk(this.getMeterRecordByPortPath(portPath), data);
+    };
+
+    // A piece of a meter's answer to a raw command: from this computer's own port, or
+    // passed on by the Meter Host the meter is on (paired-hosts.js).
+    DWMControl.prototype._controlSerialChunk = function(record, data) {
+        if (typeof data !== 'string' || !data || !record || !record.state) return;
 
         const key = record.key;
         this.appendMeterDebug(key, 'RX', data);
 
         record.state.serialBuffer += data;
         const lines = record.state.serialBuffer.split('\n');
-        record.state.serialBuffer = lines.pop() || '';
+        // No line of a meter's is this long: what has no end is dropped, so that nothing
+        // sending without one can make this window hold and search more and more.
+        const rest = lines.pop() || '';
+        record.state.serialBuffer = rest.length > RAW_LINE_MAX ? '' : rest;
 
-        lines.forEach(line => {
+        // And only the last few of many lines at once are looked at.
+        lines.slice(-RAW_LINES_AT_ONCE).forEach(line => {
             const normalized = line.replace(/\r$/, '').trim();
             if (normalized) this.handleControlSerialLine(key, normalized);
         });
@@ -74,10 +86,6 @@
     // switch): this window opens the port alongside the host the first time.
     DWMControl.prototype.sendRawMeterCommand = async function(key) {
         const record = this.meterRegistry.get(key);
-        if (record?.remoteHost) {
-            this.setMeterStatus(key, 'Raw commands are not available for a meter on another Meter Host yet.', 'warning');
-            return;
-        }
         if (record?.isHostedDemo) {
             this.setMeterStatus(key, 'Raw commands are not available on the host\'s demo meters.', 'warning');
             return;
@@ -94,6 +102,24 @@
         const rawValue = inputEl.value;
         if (!rawValue.trim()) {
             this.setMeterStatus(key, 'Enter a raw command before sending.', 'warning');
+            return;
+        }
+
+        if (record.remoteHost) {
+            // Its Meter Host opens the port and sends the command; its switches decide.
+            const command = this._decodeRawDebugCommand(rawValue);
+            this.appendMeterDebug(key, 'TX', command);
+            // Its answer can come before this request's own: listen from now, and let
+            // _hostCloseRawPort close there what this opened.
+            record._hostRawOpen = true;
+            let sent = null;
+            try { sent = await window.electronAPI.pairedHostRawWrite(key, command); } catch (_) { sent = null; }
+            if (!sent || !sent.success) {
+                const why = sent?.notAllowed ? 'that Meter Host does not allow this command from other computers' : (sent?.error || 'no answer');
+                this.setMeterStatus(key, `Raw send failed: ${why}`, 'error');
+                return;
+            }
+            this.setMeterStatus(key, 'Raw command sent. Watch RX below for the response.', 'ready');
             return;
         }
 
@@ -158,7 +184,7 @@
         const record = this.meterRegistry.get(key);
         if (!record) return;
         if (record.remoteHost) {
-            this.setMeterStatus(key, 'Firmware is updated on the computer the meter is connected to.', 'warning');
+            this.setMeterStatus(key, 'Use Check for updates on this card: the Firmware tab uploads to meters connected to this computer.', 'warning');
             return;
         }
         const next = toFirmwareTab ? 'You will then be taken to the Firmware Upload tab.' : 'Switch to the Firmware tab to upload.';
@@ -211,6 +237,7 @@
     const FW_RESTART_POLL_MS = 1000;
     const FW_RESTARTING_MESSAGE = 'Update complete, waiting for meter to restart…';
     const FW_RESTART_TIMEOUT_MESSAGE = 'The meter did not come back within 20 seconds. If it does not reappear, power-cycle it (unplug and reconnect, or switch it off and on).';
+    const FW_NO_DFU_REMOTE_MESSAGE = 'The Meter Host found no meter in update mode. Check that firmware updates are allowed there, and the meter\'s USB cable.';
     const FW_NO_DFU_MESSAGE = 'No DFU device found. Check the USB cable, or install the WinUSB driver on Windows (Firmware tab).';
 
     DWMControl.prototype._fwCompareVersions = function(deviceFver, latestTag) {
@@ -335,7 +362,6 @@
 
     DWMControl.prototype.checkFirmwareUpdate = async function(key) {
         const record = this.meterRegistry.get(key);
-        if (record?.remoteHost) return; // updated on the computer the meter is connected to
         if (!record || record.connectionState !== 'connected' || !record.state) {
             this.setMeterStatus(key, 'Connect to this meter before checking for updates.', 'warning');
             return;
@@ -418,7 +444,15 @@
 
     // ── Steps (each unit-testable with a stubbed window.electronAPI) ──
 
-    DWMControl.prototype._fwDownload = async function() {
+    // For a meter of another Meter Host every step is done by that Meter Host, on its own
+    // computer: it downloads, finds the meter in update mode and uploads. Its firmware
+    // switch decides. The answer here is only that the file is there.
+    DWMControl.prototype._fwDownload = async function(key) {
+        if (this.meterRegistry.get(key)?.remoteHost) {
+            const res = await window.electronAPI.pairedHostFwDownload(key);
+            if (!res || !res.success) throw new Error(res?.error || 'the Meter Host did not download it');
+            return 'on the Meter Host';
+        }
         const result = await window.electronAPI.downloadLatestFirmware();
         if (!result || !result.filePath) throw new Error('no file path was returned');
         return result.filePath;
@@ -440,11 +474,14 @@
     };
 
     // Resolves { device, count } for the first DFU device, or null after timeoutMs.
-    DWMControl.prototype._fwWaitForDfuDevice = async function(timeoutMs = 30000, intervalMs = 1000) {
+    DWMControl.prototype._fwWaitForDfuDevice = async function(timeoutMs = 30000, intervalMs = 1000, key = null) {
         let lastError = null;
-        for (let elapsed = 0; ; elapsed += intervalMs) {
+        const remote = Boolean(key && this.meterRegistry.get(key)?.remoteHost);
+        // By the clock: a Meter Host that answers slowly does not make the wait longer.
+        const began = Date.now();
+        for (let elapsed = 0; ; elapsed = Math.max(elapsed + intervalMs, Date.now() - began)) {
             try {
-                const result = await window.electronAPI.getDfuDevices();
+                const result = remote ? await window.electronAPI.pairedHostFwDevices(key) : await window.electronAPI.getDfuDevices();
                 const devices = (result && result.success && Array.isArray(result.devices)) ? result.devices : [];
                 if (devices.length > 0) return { device: devices[0], count: devices.length };
                 if (result && !result.success && result.error) lastError = result.error;
@@ -473,6 +510,15 @@
             this._fwStatus(key, `Uploading firmware… ${pct}%${note}`, 'active');
             if (typeof this._a11yOnDfuProgress === 'function') this._a11yOnDfuProgress(pct);
         };
+        if (record?.remoteHost) {
+            // Its progress comes with the other news from that Meter Host (paired-hosts.js).
+            this._fwRemoteProgress = { host: record.remoteHost, onLine: (line) => onLine(null, line) };
+            try {
+                return await api.pairedHostFwUpload(key, deviceInfo);
+            } finally {
+                this._fwRemoteProgress = null;
+            }
+        }
         const off = typeof api.onUploadProgress === 'function' ? api.onUploadProgress(onLine) : null;
         try {
             return await api.uploadFirmware({ hexFilePath, deviceInfo });
@@ -510,19 +556,19 @@
 
     DWMControl.prototype.runInlineFirmwareUpdate = async function(key) {
         const record = this.meterRegistry.get(key);
-        if (record?.remoteHost) return;
         const fw = record?.state?.fwUpdate;
         if (!record || !fw || !fw.version) return;
         if (fw.stage !== 'available' && fw.stage !== 'error') return; // running or not checked: ignore
 
-        // dfu-util flashes whichever DFU device it finds, so only one update app-wide.
+        // dfu-util flashes whichever DFU device it finds, so only one update on a computer
+        // at a time: this one, or the Meter Host the meter is on.
         for (const [k, r] of this.meterRegistry) {
-            if (k !== key && this._fwIsRunning(r)) {
+            if (k !== key && (r.remoteHost || null) === (record.remoteHost || null) && this._fwIsRunning(r)) {
                 this._fwStatus(key, 'Another meter is being updated. Wait for it to finish.', 'warning');
                 return;
             }
         }
-        if (this.isUploading) {
+        if (this.isUploading && !record.remoteHost) {
             this._fwStatus(key, 'A firmware upload is running on the Firmware tab. Wait for it to finish.', 'warning');
             return;
         }
@@ -545,11 +591,14 @@
         if (record.isHostedDemo) return this._fwRunDemo(key);
 
         // Step 1: download
-        if (!fw.hexPath) {
-            setStage('downloading', `Downloading firmware v${version}…`);
+        const remote = Boolean(record.remoteHost);
+        if (remote && !window.confirm(`Update the firmware of ${record.friendlyName || 'this meter'}, ${this._hostPlace?.(record) || 'on another Meter Host'}?\n\nThat Meter Host downloads the firmware and uploads it. If the meter does not restart by itself afterwards, someone there has to switch it off and on.`)) return;
+        // Asked of the other Meter Host every time: only it knows whether its file is still there.
+        if (!fw.hexPath || remote) {
+            setStage('downloading', remote ? `Downloading firmware v${version} on the Meter Host…` : `Downloading firmware v${version}…`);
             this._fwProgress(key, null);
             try {
-                fw.hexPath = await this._fwDownload();
+                fw.hexPath = await this._fwDownload(key);
             } catch (err) {
                 this._fwFinish(key, false, `Firmware download failed: ${err.message}`);
                 return;
@@ -568,9 +617,9 @@
 
             // Step 3: wait for the DFU device
             setStage('waiting-dfu', 'Waiting for DFU device…');
-            const found = await this._fwWaitForDfuDevice(30000, 1000);
+            const found = await this._fwWaitForDfuDevice(30000, 1000, key);
             if (!found) {
-                this._fwFinish(key, false, FW_NO_DFU_MESSAGE);
+                this._fwFinish(key, false, remote ? FW_NO_DFU_REMOTE_MESSAGE : FW_NO_DFU_MESSAGE);
                 return;
             }
 
@@ -616,9 +665,11 @@
     // only watches the cards. Returns its (connected) record, or null.
     DWMControl.prototype._fwFindReturnedMeter = async function(identity = {}) {
         const same = (a, b) => Boolean(a && b) && String(a).toLowerCase() === String(b).toLowerCase();
-        // Only this computer's own: a Meter of another Meter Host says what it likes about
-        // its serial number, and is never the one that was just flashed here.
-        const live = [...this.meterRegistry.values()].filter(r => r.connectionState === 'connected' && !r.isHostedDemo && !r.remoteHost);
+        // Only from where the meter was flashed: a Meter of another Meter Host says what it
+        // likes about its serial number, and is never one that was just flashed here (nor
+        // is one of another Meter Host the one that was flashed on this one).
+        const from = identity.remoteHost || null;
+        const live = [...this.meterRegistry.values()].filter(r => r.connectionState === 'connected' && !r.isHostedDemo && (r.remoteHost || null) === from);
         const known = live.find(r => (identity.key && r.key === identity.key) || same(identity.serialNumber, r.serialNumber));
         if (known) return known;
         // Not recognisable (no identity, or a new key on Linux): the meter that connected
@@ -644,7 +695,7 @@
     DWMControl.prototype._fwAwaitRestart = async function(key) {
         const record = this.meterRegistry.get(key);
         if (!record) return null;
-        const identity = { key, serialNumber: record.serialNumber || null };
+        const identity = { key, serialNumber: record.serialNumber || null, remoteHost: record.remoteHost || null };
         const found = await this._fwWaitForMeterReturn(identity);
         const current = this.meterRegistry.get(key);
         if (found) {

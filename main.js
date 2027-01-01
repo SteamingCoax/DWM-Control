@@ -945,6 +945,15 @@ ipcMain.handle('paired-host-rename', pairedHostsAnswer((hosts, { id, name }) => 
 // for everyone it is shared with, and shows it here as not paired.
 ipcMain.handle('paired-host-forget', pairedHostsAnswer((hosts, { id }) => pairedHostsChanged(hosts.forget(id))));
 
+// A raw command and the steps of a firmware update for a Meter of another Meter Host
+// (ACTIONS in lib/core/host-links.js). The key says which Meter Host; its own switches decide.
+const hostAction = (action) => pairedHostsAnswer((_hosts, arg) => (hostLinks ? hostLinks.act(action, arg) : { success: false, code: 'NO_HOST', error: 'That Meter Host is not paired.' }));
+ipcMain.handle('paired-host-raw-write', hostAction('raw-write'));
+ipcMain.handle('paired-host-raw-close', hostAction('raw-close'));
+ipcMain.handle('paired-host-fw-download', hostAction('fw-download'));
+ipcMain.handle('paired-host-fw-devices', hostAction('fw-devices'));
+ipcMain.handle('paired-host-fw-upload', hostAction('fw-upload'));
+
 // The Sites this window groups Meter Hosts into (lib/core/local-sites.js): a local file,
 // kept in step with the Meter Hosts the Sites name.
 let localSites = null;

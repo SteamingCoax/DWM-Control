@@ -262,6 +262,9 @@
         return document.getElementById(`meter-${this.meterSafeId(key)}-${suffix}`);
     };
 
+    // Every card the board holds, which is every card that can be dragged.
+    const BOARD_CARDS = '.meter-card, .swr-card, .gain-card';
+
     // ─── Board rendering ──────────────────────────────────────────────────────
 
     DWMControl.prototype.renderDeviceControlUI = function() {
@@ -270,7 +273,8 @@
         const boardLayout = this._getBoardLayout();
         // App-wide settings (refresh rate, layout, logging, accessibility) live in the
         // Settings dialog (renderer/modules/settings.js). "Add SWR / Return Loss Card" is in
-        // the Edit menu (menu-add-swr-card) and in Settings > Control > Cards.
+        // the Edit menu (menu-add-swr-card) and in Settings > Control > Cards; "Add Gain Card"
+        // is in Settings only.
         panel.innerHTML = `
             <div class="meter-page-shell" id="meter-page-shell">
                 <div class="meter-page-main">
@@ -278,7 +282,7 @@
                         <div class="meter-board-empty" id="meter-board-empty">
                             <p>No DWM meters detected.</p>
                             <p class="muted">Connect a DWM V2 via USB — the board will populate automatically.</p>
-                            <p class="muted">To add an SWR / Return Loss card, use the Edit menu or Settings › Control.</p>
+                            <p class="muted">To add an SWR / Return Loss card, use the Edit menu or Settings › Control. To add a Gain card, use Settings › Control.</p>
                         </div>
                     </div>
                 </div>
@@ -296,11 +300,12 @@
       if (!el) return null;
       if (el.classList.contains('meter-card') && el.dataset.meterKey) return `meter:${el.dataset.meterKey}`;
       if (el.classList.contains('swr-card') && el.dataset.swrId) return `swr:${el.dataset.swrId}`;
+      if (el.classList.contains('gain-card') && el.dataset.gainId) return `gain:${el.dataset.gainId}`;
       return null;
     };
 
     DWMControl.prototype._persistBoardOrderFromDom = function(board) {
-      const cardEls = [...board.querySelectorAll('.meter-card, .swr-card')];
+      const cardEls = [...board.querySelectorAll(BOARD_CARDS)];
       const boardOrder = cardEls.map(el => this._cardTokenFromElement(el)).filter(Boolean);
       const meterOrder = cardEls
         .filter(el => el.classList.contains('meter-card') && el.dataset.meterKey)
@@ -327,14 +332,14 @@
           return;
         }
         const handle = target.closest('.meter-drag-handle');
-        dragArmedEl = handle ? handle.closest('.meter-card, .swr-card') : null;
+        dragArmedEl = handle ? handle.closest(BOARD_CARDS) : null;
       });
 
         board.addEventListener('dragstart', (e) => {
         const target = e.target;
         if (!(target instanceof Element)) { e.preventDefault(); return; }
 
-        const card = target.closest('.meter-card, .swr-card');
+        const card = target.closest(BOARD_CARDS);
             if (!card) return;
 
         // Only start drag when this card was armed from its drag handle.
@@ -361,7 +366,7 @@
         board.addEventListener('dragover', (e) => {
             e.preventDefault();
             e.dataTransfer.dropEffect = 'move';
-            const target = e.target.closest('.meter-card, .swr-card');
+            const target = e.target.closest(BOARD_CARDS);
             board.querySelectorAll('.meter-card-drag-over').forEach(el =>
                 el.classList.remove('meter-card-drag-over')
             );
@@ -380,7 +385,7 @@
 
         board.addEventListener('drop', (e) => {
             e.preventDefault();
-          const target = e.target.closest('.meter-card, .swr-card');
+          const target = e.target.closest(BOARD_CARDS);
           if (!target || !dragSrcEl || !dragSrcToken) return;
           if (target === dragSrcEl) return;
 
@@ -429,12 +434,16 @@
         const swrCardMap = new Map(swrCards.map(cfg => [cfg.id, cfg]));
         const swrRegistry = this._getSwrRegistry();
 
-        // Global board order supports both meter and SWR cards: meter:<key> / swr:<id>
+        const gainCards = Array.isArray(this.config.gainCards) ? this.config.gainCards : [];
+        const gainCardMap = new Map(gainCards.map(cfg => [cfg.id, cfg]));
+
+        // Global board order holds every kind of card: meter:<key> / swr:<id> / gain:<id>
         let boardOrder = Array.isArray(this.config.boardCardOrder) ? [...this.config.boardCardOrder] : [];
         if (boardOrder.length === 0) {
           boardOrder = [
             ...meterOrder.map(key => `meter:${key}`),
             ...swrCards.map(cfg => `swr:${cfg.id}`),
+            ...gainCards.map(cfg => `gain:${cfg.id}`),
           ];
         }
 
@@ -448,11 +457,16 @@
           if (!boardOrder.includes(token)) boardOrder.push(token);
         }
 
-        // Prune removed SWR cards from board order.
+        for (const cfg of gainCards) {
+          const token = `gain:${cfg.id}`;
+          if (!boardOrder.includes(token)) boardOrder.push(token);
+        }
+
+        // Prune removed SWR and Gain cards from board order.
         boardOrder = boardOrder.filter(token => {
-          if (!token.startsWith('swr:')) return true;
-          const id = token.slice(4);
-          return swrCardMap.has(id);
+          if (token.startsWith('swr:')) return swrCardMap.has(token.slice(4));
+          if (token.startsWith('gain:')) return gainCardMap.has(token.slice(5));
+          return true;
         });
 
         const prevBoardOrder = Array.isArray(this.config.boardCardOrder) ? this.config.boardCardOrder : [];
@@ -473,6 +487,9 @@
         });
         board.querySelectorAll('.swr-card').forEach(el => {
           if (!swrCardMap.has(el.dataset.swrId)) el.remove();
+        });
+        board.querySelectorAll('.gain-card').forEach(el => {
+          if (!gainCardMap.has(el.dataset.gainId)) el.remove();
         });
 
         // With other Meter Hosts paired, or Sites made, the cards are grouped under headings
@@ -578,6 +595,22 @@
             if (created && swrRec.state?.cardLayout && swrRec.state.cardLayout !== 'both') {
               this._setSwrCardLayout(id, swrRec.state.cardLayout);
             }
+            return;
+          }
+
+          if (token.startsWith('gain:')) {
+            const cfg = gainCardMap.get(token.slice(5));
+            if (!cfg) return;
+            let cardEl = document.getElementById(`gain-card-${this.swrSafeId(cfg.id)}`);
+            if (!cardEl) {
+              const wrapper = document.createElement('div');
+              wrapper.innerHTML = this.renderGainCard(cfg);
+              cardEl = wrapper.firstElementChild;
+            }
+            board.insertBefore(cardEl, board.children[index] || null);
+            // A Meter may have come, gone or been renamed since the last reading.
+            this._refreshGainMeterSelects(cfg);
+            this._updateGainCard(cfg);
           }
         });
 
@@ -587,7 +620,7 @@
         if (boardOrderChanged || meterOrderChanged) this.saveConfig();
 
         // Show placeholder only when there are no rendered cards.
-        const hasContent = board.querySelector('.meter-card, .swr-card') !== null;
+        const hasContent = board.querySelector(BOARD_CARDS) !== null;
         if (emptyEl) emptyEl.style.display = hasContent ? 'none' : '';
     };
 
@@ -651,7 +684,7 @@
     </div>
     <div class="meter-card-header-right">
       <button id="meter-${sid}-connect-btn" class="btn btn-small meter-connect-btn meter-connect-btn-${connState}" data-meter-action="${isConnected ? 'disconnect' : 'connect'}"${connState === 'updating' ? ' disabled' : ''}>${badgeText}</button>
-${remoteName ? '' : `      <button id="meter-${sid}-fw-btn" class="btn btn-secondary btn-small meter-fw-btn" data-meter-action="check-updates" ${!isConnected ? 'disabled' : ''}>Check Updates</button>
+${remoteName && !this._pairedHostAllows?.(record.remoteHost, 'firmware') ? '' : `      <button id="meter-${sid}-fw-btn" class="btn btn-secondary btn-small meter-fw-btn" data-meter-action="check-updates" ${!isConnected ? 'disabled' : ''}>Check Updates</button>
 `}      <button class="btn btn-secondary btn-small" data-meter-action="identify-meter" ${!isConnected ? 'disabled' : ''}>Identify</button>
       <button class="btn btn-secondary btn-small meter-settings-btn" data-meter-action="toggle-cfg" title="Meter configuration" aria-label="Meter configuration" aria-expanded="false">Config</button>
     </div>
@@ -959,6 +992,7 @@ ${remoteName ? '' : `      <button id="meter-${sid}-fw-btn" class="btn btn-secon
             if (fwdSel) fwdSel.innerHTML = this._swrMeterOptions(fwdVal, refVal);
             if (refSel) refSel.innerHTML = this._swrMeterOptions(refVal, fwdVal);
         }
+        for (const cfg of Array.isArray(this.config.gainCards) ? this.config.gainCards : []) this._refreshGainMeterSelects(cfg);
     };
 
     DWMControl.prototype._swrMetricOptions = function(selected) {
@@ -1095,6 +1129,159 @@ ${remoteName ? '' : `      <button id="meter-${sid}-fw-btn" class="btn btn-secon
 </div>`;
     };
 
+    // ─── Gain card helpers ───────────────────────────────────────────────────
+
+    // What a Gain card knows beyond its settings. The settings themselves (meters, metric,
+    // view, history range) are read from config.gainCards, the only place they are kept.
+    DWMControl.prototype._getGainRegistry = function() {
+        if (!this.gainCardRegistry) this.gainCardRegistry = new Map();
+        return this.gainCardRegistry;
+    };
+
+    DWMControl.prototype.createGainCardState = function() {
+        return {
+            history: [],        // {t, gain}
+            historyOf: null,    // the meters and metric the history was made from
+            lastComputed: null, // {gainDb, ratio, inW, outW, ts}
+        };
+    };
+
+    DWMControl.prototype._gainCardState = function(cfg) {
+        const registry = this._getGainRegistry();
+        if (!registry.has(cfg.id)) registry.set(cfg.id, { id: cfg.id, state: this.createGainCardState() });
+        return registry.get(cfg.id).state;
+    };
+
+    DWMControl.prototype.addGainCard = function() {
+        if (!Array.isArray(this.config.gainCards)) this.config.gainCards = [];
+        const id = `gain-${Date.now()}`;
+        this.config.gainCards.push({ id, inKey: null, outKey: null, metric: 'avg', viewMode: 'readout', historyWindowMs: 30000 });
+        if (!Array.isArray(this.config.boardCardOrder)) this.config.boardCardOrder = [];
+        const token = `gain:${id}`;
+        if (!this.config.boardCardOrder.includes(token)) this.config.boardCardOrder.push(token);
+        this.saveConfig();
+        this.refreshMeterBoard();
+    };
+
+    // fromSite: the Site no longer has it, so there is nothing to take out of the Site.
+    DWMControl.prototype.removeGainCard = function(id, { fromSite = false } = {}) {
+        if (!Array.isArray(this.config.gainCards)) return;
+        const gone = this.config.gainCards.find(c => c.id === id);
+        if (gone && gone.item && !fromSite) this._siteItemForget?.(gone);
+        this.config.gainCards = this.config.gainCards.filter(c => c.id !== id);
+        if (Array.isArray(this.config.boardCardOrder)) {
+            const token = `gain:${id}`;
+            this.config.boardCardOrder = this.config.boardCardOrder.filter(t => t !== token);
+        }
+        this._getGainRegistry().delete(id);
+        const el = document.getElementById(`gain-card-${this.swrSafeId(id)}`);
+        if (el) el.remove();
+        this.saveConfig();
+    };
+
+    // Draws the meter choices again when they changed. Left alone otherwise: writing them
+    // closes a list the user has open.
+    DWMControl.prototype._refreshGainMeterSelects = function(cfg) {
+        const sid = this.swrSafeId(cfg.id);
+        const fill = (el, selected, other) => {
+            if (!el) return;
+            const html = this._swrMeterOptions(selected, other);
+            if (el.dataset.drawn === html) return;
+            el.innerHTML = html;
+            el.dataset.drawn = html;
+        };
+        fill(document.getElementById(`gain-${sid}-in-key`), cfg.inKey, cfg.outKey);
+        fill(document.getElementById(`gain-${sid}-out-key`), cfg.outKey, cfg.inKey);
+    };
+
+    DWMControl.prototype.renderGainCard = function(cfg) {
+        const id  = this.escapeHtml(cfg.id);
+        const sid = this.swrSafeId(cfg.id);
+        const isHistory = cfg.viewMode === 'history';
+        const windowMs  = cfg.historyWindowMs || 30000;
+        const histRangeOptions = [
+            [5000, '5 s'], [10000, '10 s'], [30000, '30 s'], [60000, '1 min'],
+            [300000, '5 min'], [600000, '10 min'], [1800000, '30 min'],
+            [3600000, '1 hr'], [21600000, '6 hr'], [86400000, '24 hr'],
+        ].map(([ms, label]) => `<option value="${ms}"${windowMs === ms ? ' selected' : ''}>${label}</option>`).join('');
+
+        return `
+<div class="gain-card" data-gain-id="${id}" id="gain-card-${sid}" draggable="true" role="region" aria-label="Gain card">
+  <div class="swr-card-header">
+    <span class="meter-drag-handle" title="Drag to reorder" aria-hidden="true">&#8942;</span>
+    <div class="swr-card-title-area">
+      <span class="swr-card-title" role="heading" aria-level="3">Gain</span>
+    </div>
+    <div class="swr-card-header-right">
+      <span class="swr-status-text" id="gain-${sid}-status"></span>
+      <button class="btn btn-text btn-small swr-remove-btn" data-gain-id="${id}" data-gain-action="remove" aria-label="Remove Gain card">&#x2715; Remove</button>
+    </div>
+  </div>
+
+  <div class="swr-source-bar">
+    <div class="swr-source-group">
+      <label class="swr-source-label" for="gain-${sid}-in-key">Input Meter</label>
+      <div class="swr-source-selects">
+        <select id="gain-${sid}-in-key" class="form-select form-select-sm" data-gain-id="${id}" data-gain-field="inKey">
+          ${this._swrMeterOptions(cfg.inKey, cfg.outKey)}
+        </select>
+      </div>
+    </div>
+    <div class="swr-source-arrow" aria-hidden="true">&#x2192;</div>
+    <div class="swr-source-group">
+      <label class="swr-source-label" for="gain-${sid}-out-key">Output Meter</label>
+      <div class="swr-source-selects">
+        <select id="gain-${sid}-out-key" class="form-select form-select-sm" data-gain-id="${id}" data-gain-field="outKey">
+          ${this._swrMeterOptions(cfg.outKey, cfg.inKey)}
+        </select>
+      </div>
+    </div>
+  </div>
+  <div class="swr-metric-row">
+    <label class="swr-source-label" for="gain-${sid}-metric">Power Type</label>
+    <select id="gain-${sid}-metric" class="form-select form-select-sm" data-gain-id="${id}" data-gain-field="metric">
+      ${this._swrMetricOptions(cfg.metric || 'avg')}
+    </select>
+    <select class="form-select form-select-sm" data-gain-id="${id}" data-gain-field="view" aria-label="View mode">
+      <option value="readout"${isHistory ? '' : ' selected'}>Readout</option>
+      <option value="history"${isHistory ? ' selected' : ''}>History</option>
+    </select>
+  </div>
+  <div class="gain-message" id="gain-${sid}-message">IN &amp; OUT Not Set</div>
+
+  <div class="gain-readout-view" id="gain-${sid}-readout-view" role="group" aria-label="Gain readout"${isHistory ? ' style="display:none"' : ''}>
+    <div class="gain-main">
+      <span class="swr-chip-label">Gain</span>
+      <span id="gain-${sid}-val-gain" class="gain-main-value">—</span>
+    </div>
+    <div class="swr-derived-chips">
+      <div class="swr-chip">
+        <span class="swr-chip-label">Power Ratio</span>
+        <span id="gain-${sid}-val-ratio" class="swr-chip-value">—</span>
+      </div>
+      <div class="swr-chip">
+        <span class="swr-chip-label">Input</span>
+        <span id="gain-${sid}-val-in" class="swr-chip-value">—</span>
+      </div>
+      <div class="swr-chip">
+        <span class="swr-chip-label">Output</span>
+        <span id="gain-${sid}-val-out" class="swr-chip-value">—</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="swr-history-view" id="gain-${sid}-history-view"${isHistory ? '' : ' style="display:none"'}>
+    <div class="swr-history-toolbar">
+      <span class="meter-range-label">Time</span>
+      <select class="meter-history-range-select" id="gain-${sid}-history-range" data-gain-id="${id}" data-gain-field="historyRange" aria-label="History time window">
+        ${histRangeOptions}
+      </select>
+    </div>
+    <canvas id="gain-${sid}-history-canvas" class="meter-history-canvas" role="img" aria-label="Gain history graph"></canvas>
+  </div>
+</div>`;
+    };
+
     // ─── Canvas resize / zoom repaint ─────────────────────────────────────────
 
     DWMControl.prototype._repaintAllCanvases = function() {
@@ -1119,6 +1306,7 @@ ${remoteName ? '' : `      <button id="meter-${sid}-fw-btn" class="btn btn-secon
                 this._drawSwrHistory(id);
             }
         }
+        for (const cfg of this.config.gainCards || []) this._drawGainHistory(cfg.id);
     };
 
     DWMControl.prototype._setupCanvasResizeObserver = function() {

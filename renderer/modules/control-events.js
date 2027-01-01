@@ -43,6 +43,13 @@
                 }
             }
 
+            // ── Gain card actions ─────────────────────────────────────────
+            const gainBtn = e.target.closest('[data-gain-action]');
+            if (gainBtn) {
+                if (gainBtn.dataset.gainAction === 'remove') this.removeGainCard(gainBtn.dataset.gainId);
+                return;
+            }
+
             // Inline name editing — click on the name label
             const nameEl = e.target.closest('.meter-name-editable');
             if (nameEl && !nameEl.querySelector('input')) {
@@ -201,6 +208,11 @@
                         }
                     }
                 }
+                return;
+            }
+
+            if (sel.dataset.gainId && sel.dataset.gainField) {
+                this._handleGainCardChange(sel.dataset.gainId, sel.dataset.gainField, sel.value);
                 return;
             }
 
@@ -408,6 +420,41 @@
             if (this.meterSafeId(key) === safeId) return key;
         }
         return null;
+    };
+
+    DWMControl.prototype._handleGainCardChange = function(id, field, value) {
+        const cfg = (this.config.gainCards || []).find(c => c.id === id);
+        if (!cfg) return;
+        switch (field) {
+            case 'view': {
+                cfg.viewMode = value === 'history' ? 'history' : 'readout';
+                const sid = this.swrSafeId(id);
+                const readout = document.getElementById(`gain-${sid}-readout-view`);
+                const history = document.getElementById(`gain-${sid}-history-view`);
+                if (readout) readout.style.display = cfg.viewMode === 'history' ? 'none' : '';
+                if (history) history.style.display = cfg.viewMode === 'history' ? '' : 'none';
+                break;
+            }
+            case 'historyRange': {
+                const ms = Number.parseInt(value, 10);
+                if (!Number.isFinite(ms) || ms <= 0) return;
+                cfg.historyWindowMs = ms;
+                break;
+            }
+            case 'metric':
+                cfg.metric = value || 'avg';
+                break;
+            case 'inKey':
+            case 'outKey':
+                cfg[field] = value || null;
+                this._refreshGainMeterSelects(cfg);
+                break;
+            default:
+                return;
+        }
+        this.saveConfig();
+        this._updateGainCard(cfg);
+        if (field === 'inKey' || field === 'outKey') this._siteItemSave?.(cfg, 'gain'); // kept in the Site its input Meter's Meter Host is in
     };
 
     DWMControl.prototype._handleSwrCardAction = function(swrId, action) {

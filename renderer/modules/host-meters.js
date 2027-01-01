@@ -525,6 +525,11 @@
     P._hostCloseRawPort = function(record) {
         if (!record || !record._hostRawOpen) return;
         record._hostRawOpen = false;
+        if (record.state) record.state.serialBuffer = '';
+        if (record.remoteHost) {
+            try { Promise.resolve(api().pairedHostRawClose?.(record.key)).catch(() => {}); } catch (_) { /* already gone */ }
+            return;
+        }
         try { Promise.resolve(api().closeSerialPort?.(record.portPath)).catch(() => {}); } catch (_) { /* already gone */ }
     };
 
