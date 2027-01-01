@@ -18,6 +18,7 @@
     const P = DWMControl.prototype;
     const BACKFILL_MS = 5 * 60 * 1000;
     const NEW_SITE = '+new';
+    const REMEMBERED_GONE = 32; // places kept for a paired Meter Host's Meters that are away
     const api = () => window.electronAPI || {};
 
     // What a link's state means, in the list and on a card of a Meter it cannot reach.
@@ -92,6 +93,7 @@
             if (wanted.has(id)) continue;
             this.pairedHosts.delete(id);
             this._hostSyncMeters([], {}, id);
+            this._pairedPruneOrder(id, 0); // forgotten: nothing of it is remembered
             gone = true;
         }
         for (const host of res.hosts) {
@@ -104,9 +106,37 @@
         return true;
     };
 
+    // The saved order of cards remembers every Meter it has held, so that one which comes
+    // back keeps its place. For another Meter Host's Meters that memory is kept short,
+    // and is dropped with the Meter Host: what another computer says must not be able to
+    // fill this one's settings.
+    P._pairedPruneOrder = function(id, keep = REMEMBERED_GONE) {
+        const config = this.config || {};
+        const prefix = `host:${id}|`;
+        let changed = false;
+        const prune = (list, lead) => {
+            if (!Array.isArray(list)) return list;
+            const gone = list.filter(entry => typeof entry === 'string' && entry.startsWith(lead + prefix) && !this.meterRegistry.has(entry.slice(lead.length)));
+            if (gone.length <= keep) return list;
+            const drop = new Set(gone.slice(0, gone.length - keep));
+            changed = true;
+            return list.filter(entry => !drop.has(entry));
+        };
+        config.meterCardOrder = prune(config.meterCardOrder, '');
+        config.boardCardOrder = prune(config.boardCardOrder, 'meter:');
+        if (config.meterCards && typeof config.meterCards === 'object') {
+            const live = new Set([...(config.meterCardOrder || [])]);
+            for (const key of Object.keys(config.meterCards)) {
+                if (key.startsWith(prefix) && !live.has(key) && !this.meterRegistry.has(key)) { delete config.meterCards[key]; changed = true; }
+            }
+        }
+        if (changed) this.saveConfig?.();
+    };
+
     P._pairedSyncMeters = function(id, meters, history) {
         for (const record of this._pairedRecords(id)) record.hostLinkDown = null;
         this._hostSyncMeters(meters, history || {}, id);
+        this._pairedPruneOrder(id);
         this._pairedRenderList(); // its count of meters
     };
 

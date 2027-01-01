@@ -730,6 +730,8 @@
                 line.className = 'console-line';
                 line.textContent = `[${timestamp}] ${message}`;
                 output.appendChild(line);
+                // Kept to a length: whatever writes here, the page does not grow for ever.
+                while (output.childElementCount > 2000 && output.firstElementChild) output.firstElementChild.remove();
                 output.scrollTop = output.scrollHeight;
             } else {
                 console.warn('Output console element not found');

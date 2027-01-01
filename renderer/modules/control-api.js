@@ -616,7 +616,9 @@
     // only watches the cards. Returns its (connected) record, or null.
     DWMControl.prototype._fwFindReturnedMeter = async function(identity = {}) {
         const same = (a, b) => Boolean(a && b) && String(a).toLowerCase() === String(b).toLowerCase();
-        const live = [...this.meterRegistry.values()].filter(r => r.connectionState === 'connected' && !r.isHostedDemo);
+        // Only this computer's own: a Meter of another Meter Host says what it likes about
+        // its serial number, and is never the one that was just flashed here.
+        const live = [...this.meterRegistry.values()].filter(r => r.connectionState === 'connected' && !r.isHostedDemo && !r.remoteHost);
         const known = live.find(r => (identity.key && r.key === identity.key) || same(identity.serialNumber, r.serialNumber));
         if (known) return known;
         // Not recognisable (no identity, or a new key on Linux): the meter that connected
