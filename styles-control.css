@@ -2541,6 +2541,17 @@
     display: block;
 }
 
+/* While Settings is shown the gear is a cross: the same button closes it. */
+.nav-settings-close,
+.tab-navigation.settings-open .nav-settings-icon,
+.tab-navigation.settings-open .nav-settings-dot {
+    display: none;
+}
+
+.tab-navigation.settings-open .nav-settings-close {
+    display: block;
+}
+
 .nav-settings-dot {
     position: absolute;
     top: 5px;
@@ -2562,8 +2573,8 @@
 }
 
 .tab-navigation.settings-open .nav-settings {
-    color: var(--color-primary);
-    background: var(--color-primary-light);
+    color: var(--text-primary);
+    background: var(--bg-hover);
 }
 
 .settings-link {

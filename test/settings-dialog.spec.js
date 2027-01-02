@@ -514,8 +514,10 @@ describe('setupSettingsDialog', () => {
     menu['menu-settings-open']();
     assert.deepEqual(dialog.calls, ['show']);
     assert.equal(main.inert, true, 'the page under it takes no clicks or keys');
+    assert.equal(gear.getAttribute('aria-label'), 'Close Settings', 'the gear is the way out while it is open');
     gear.handlers.click();
     assert.deepEqual(dialog.calls, ['show', 'hide'], 'the gear closes it again');
+    assert.equal(gear.getAttribute('aria-label'), 'Settings');
     assert.equal(main.inert, false);
     gear.handlers.click();
     assert.deepEqual(dialog.calls, ['show', 'hide', 'show']);

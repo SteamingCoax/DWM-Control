@@ -143,6 +143,7 @@
       document.getElementById('settings-button')?.setAttribute('aria-expanded', 'true');
       // The title bar shows Settings as the place you are, and none of the app's tabs.
       document.querySelector('.tab-navigation')?.classList?.add('settings-open');
+      this._settingsNameGear();
       this._refreshSettingsUpdates();
     }
     if (tab) tab.focus();
@@ -158,6 +159,7 @@
     this._settingsSetBehind(false);
     document.getElementById('settings-button')?.setAttribute('aria-expanded', 'false');
     document.querySelector('.tab-navigation')?.classList?.remove('settings-open');
+    this._settingsNameGear();
     if (wasOpen) this._settingsRestoreFocus();
   };
 
@@ -384,11 +386,19 @@
     }
     const dot = document.getElementById('settings-update-dot');
     if (dot) dot.hidden = !waiting;
-    const gear = document.getElementById('settings-button');
-    if (gear) {
-      gear.setAttribute('aria-label', waiting ? 'Settings, an update is available' : 'Settings');
-    }
+    this._settingsUpdateWaiting = waiting;
+    this._settingsNameGear();
     return { text: idle ? '' : text, waiting };
+  };
+
+  // The gear opens Settings and, drawn as a cross while Settings is shown, closes it.
+  P._settingsNameGear = function() {
+    const gear = document.getElementById('settings-button');
+    if (!gear) return;
+    const name = this._settingsIsOpen() ? 'Close Settings'
+      : (this._settingsUpdateWaiting ? 'Settings, an update is available' : 'Settings');
+    gear.setAttribute('aria-label', name);
+    gear.setAttribute('title', this._settingsIsOpen() ? 'Close Settings (Esc)' : 'Settings (Ctrl+,)');
   };
 
   P._settingsFollowUpdateButton = function() {
