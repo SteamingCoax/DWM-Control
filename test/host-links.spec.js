@@ -151,6 +151,24 @@ describe('links to paired Meter Hosts', () => {
     await waitFor(() => state() === 'connected');
   });
 
+  it('tries a Meter Host again when asked, but not one that needs a password or asked it to wait', async () => {
+    begin();
+    await waitFor(() => state() === 'connected');
+    assert.deepEqual(links.tryAgain(keyPin), { success: true }, 'nothing to do while connected');
+    assert.equal(state(), 'connected');
+    assert.equal(links.tryAgain('Z'.repeat(43)).code, 'NO_HOST');
+    const link = links.links.get(keyPin);
+    link._later(60000, 'unreachable', 'The Meter Host does not answer.');
+    assert.equal(links.tryAgain(keyPin).success, true);
+    await waitFor(() => state() === 'connected');
+    link._later(60000, 'waiting', 'Too many sign-in attempts on this Meter Host.', 60);
+    assert.equal(links.tryAgain(keyPin).code, 'TOO_MANY_ATTEMPTS');
+    assert.equal(state(), 'waiting');
+    link.run += 1; link._drop(); link._set('needs-password', 'x');
+    assert.equal(links.tryAgain(keyPin).code, 'WRONG_PASSWORD');
+    assert.equal(state(), 'needs-password');
+  });
+
   it('lets go of a Meter Host that is forgotten, and takes up one that is paired', async () => {
     begin();
     await waitFor(() => state() === 'connected');

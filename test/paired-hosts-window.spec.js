@@ -681,6 +681,50 @@ describe('the Control tab grouped by Site and Meter Host', () => {
     assert.doesNotMatch(ctl._boardSectionHtml(ctl._boardSections().find((s) => s.title === 'This computer')), /Remote/);
   });
 
+  it('offers a fix beside a Meter Host only while something is wrong, and a menu on each heading', async () => {
+    main.hosts = [
+      { ...link(HOST), meters: [], history: {} },
+      { ...link(OTHER, { name: 'Ba<rn', state: 'unreachable', error: 'The Meter Host does not answer.' }), meters: [], history: {} },
+    ];
+    main.self = { id: SELF, name: 'Shack-Mac' };
+    main.sites = [site('Home', SELF), site('Hilltop', HOST)];
+    await ctl.setupPairedHosts();
+    const find = (title) => ctl._boardSections().find((s) => s.title === title);
+    assert.equal(find('Tower').fix, undefined);
+    assert.deepEqual(find('Ba<rn').fix, { action: 'retry', label: 'Try again' });
+    const html = ctl._boardSectionHtml(find('Ba<rn'));
+    assert.match(html, /data-section-action="retry" aria-label="Try again, Ba&lt;rn">Try again</);
+    assert.match(html, /data-section-action="menu" aria-haspopup="menu" aria-expanded="false" aria-label="More for Ba&lt;rn"/);
+    assert.doesNotMatch(html, /<rn/);
+    assert.doesNotMatch(ctl._boardSectionHtml(find('Tower')), /board-section-fix/);
+    ctl._pairedApplyHost(link(OTHER, { name: 'Barn', state: 'needs-password', error: 'Type this Meter Host\'s password to connect.' }));
+    assert.deepEqual(find('Barn').fix, { action: 'password', label: 'Type password' });
+    ctl._pairedApplyHost(link(OTHER, { name: 'Barn', state: 'waiting', error: 'Too many sign-in attempts.' }));
+    assert.equal(find('Barn').fix, undefined, 'nothing to press while that computer asked for a wait');
+
+    const ids = (title) => ctl._sectionMenu(find(title)).map((item) => item.id);
+    assert.deepEqual(ids('Tower'), ['rename', 'site', 'forget']);
+    assert.deepEqual(ids('This computer'), ['site']);
+    assert.deepEqual(ids('Hilltop'), ['rename-site', 'remove-site']);
+    assert.deepEqual(ids('Not in a site'), []);
+  });
+
+  it('asks the main process for what a heading offers', async () => {
+    main.hosts = [{ ...link(HOST, { state: 'unreachable', error: 'x' }), meters: [], history: {} }];
+    await ctl.setupPairedHosts();
+    const calls = [];
+    const api = globalThis.window.electronAPI;
+    api.pairedHostTryAgain = async (id) => { calls.push(['again', id]); return { success: true }; };
+    api.pairedHostForget = async (id) => { calls.push(['forget', id]); return { success: true }; };
+    await ctl._sectionDo(`host:${HOST}`, 'retry');
+    globalThis.window.confirm = () => false;
+    await ctl._sectionDo(`host:${HOST}`, 'forget');
+    globalThis.window.confirm = () => true;
+    await ctl._sectionDo(`host:${HOST}`, 'forget');
+    await ctl._sectionDo('host:nobody', 'forget');
+    assert.deepEqual(calls, [['again', HOST], ['forget', HOST]]);
+  });
+
   it('shows this computer as a Meter Host when it is set to be one, with or without meters', async () => {
     main.hosts = [{ ...link(HOST), meters: [], history: {} }];
     main.self = { id: SELF, name: 'Shack-Mac' };
