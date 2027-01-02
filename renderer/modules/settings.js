@@ -29,7 +29,6 @@
     document.getElementById('settings-button')?.addEventListener('click', () => {
       if (this._settingsIsOpen()) this.closeSettings(); else this.openSettings();
     });
-    document.getElementById('app-settings-close')?.addEventListener('click', () => this.closeSettings());
 
     const page = document.getElementById('app-settings-dialog');
     if (page) {

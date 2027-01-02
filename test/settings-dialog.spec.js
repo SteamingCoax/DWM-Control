@@ -46,16 +46,14 @@ describe('index.html settings markup', () => {
     assert.equal(/theme-select-wrap/.test(html), false);
   });
 
-  it('is a labelled page, hidden until it is opened, with a way back', () => {
+  it('is a labelled page, hidden until it is opened, with no button of its own to leave it', () => {
     const page = findById(html, 'app-settings-dialog');
     assert.ok(page, '#app-settings-dialog exists');
     assert.equal(page.tag.toLowerCase(), 'section', 'a page over the main area, not a pop-up');
     assert.notEqual(page.attrs.hidden, undefined);
     assert.ok(findById(html, page.attrs['aria-labelledby']), 'aria-labelledby resolves');
-    const close = findById(html, 'app-settings-close');
-    assert.ok(close);
-    assert.equal(close.tag.toLowerCase(), 'button');
-    assert.match(html, /id="app-settings-close"[^>]*>← Back</);
+    // The gear that opened it closes it, as do Escape and the app's tabs.
+    assert.equal(findById(html, 'app-settings-close'), null);
   });
 
   it('has a tablist of five tabs wired to five tabpanels, exactly one selected', () => {
@@ -492,10 +490,8 @@ describe('setupSettingsDialog', () => {
   it('renders panels, registers the menu channel and pushes the update channel', () => {
     const { els, dialog } = buildDialogDom();
     const gear = inputWithHandlers('button');
-    const close = inputWithHandlers('button');
     const list = inputWithHandlers('div');
     els['settings-button'] = gear;
-    els['app-settings-close'] = close;
     const bar = inputWithHandlers('nav');
     const main = makeElement('main');
     globalThis.document.querySelector = (sel) => ({ '.settings-tabs': list, '.tab-navigation': bar, '.main-content': main }[sel] || null);
@@ -518,13 +514,13 @@ describe('setupSettingsDialog', () => {
     menu['menu-settings-open']();
     assert.deepEqual(dialog.calls, ['show']);
     assert.equal(main.inert, true, 'the page under it takes no clicks or keys');
-    close.handlers.click();
-    assert.deepEqual(dialog.calls, ['show', 'hide']);
+    gear.handlers.click();
+    assert.deepEqual(dialog.calls, ['show', 'hide'], 'the gear closes it again');
     assert.equal(main.inert, false);
     gear.handlers.click();
     assert.deepEqual(dialog.calls, ['show', 'hide', 'show']);
     gear.handlers.click();
-    assert.deepEqual(dialog.calls, ['show', 'hide', 'show', 'hide'], 'the gear closes it again');
+    assert.deepEqual(dialog.calls, ['show', 'hide', 'show', 'hide']);
     gear.handlers.click();
     let prevented = false;
     dialog.handlers.keydown({ key: 'a', preventDefault() { prevented = true; } });

@@ -2302,29 +2302,8 @@
     overflow-y: auto;
 }
 
-.app-settings-back {
-    align-self: flex-start;
-    padding: 6px 10px;
-    border: none;
-    border-radius: 6px;
-    background: transparent;
-    color: var(--text-secondary);
-    font-size: var(--font-size-sm, 0.875rem);
-    cursor: pointer;
-}
-
-.app-settings-back:hover {
-    color: var(--text-primary);
-    background: var(--bg-hover);
-}
-
-.app-settings-back:focus-visible {
-    outline: 2px solid var(--color-primary);
-    outline-offset: -2px;
-}
-
 .app-settings-side h2 {
-    margin: 10px 10px 8px;
+    margin: 4px 10px 8px;
     font-size: 16px;
     font-weight: 600;
     color: var(--text-primary);
