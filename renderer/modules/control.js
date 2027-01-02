@@ -755,16 +755,16 @@ ${remoteName && !this._pairedHostAllows?.(record.remoteHost, 'firmware') ? '' : 
         <div class="meter-gauge-radial-panel">
                     <div class="meter-gauge-panel-controls">
                         <select class="gauge-metric-select" id="meter-${sid}-gauge-metric-L" aria-label="Left gauge metric">
-                            <option value="avg"${gaugeMetricL === 'avg' ? ' selected' : ''}>AVG — Average Power</option>
-                            <option value="peak"${gaugeMetricL === 'peak' ? ' selected' : ''}>PEP — Peak Envelope</option>
-                            <option value="inst"${gaugeMetricL === 'inst' ? ' selected' : ''}>INST — Instantaneous</option>
-                            <option value="max"${gaugeMetricL === 'max' ? ' selected' : ''}>MAX — Running Maximum</option>
-                            <option value="min"${gaugeMetricL === 'min' ? ' selected' : ''}>MIN — Running Minimum</option>
-                            <option value="dev"${gaugeMetricL === 'dev' ? ' selected' : ''}>DEV — Deviation</option>
+                            <option value="avg"${gaugeMetricL === 'avg' ? ' selected' : ''} title="Average power">AVG</option>
+                            <option value="peak"${gaugeMetricL === 'peak' ? ' selected' : ''} title="Peak envelope power">PEP</option>
+                            <option value="inst"${gaugeMetricL === 'inst' ? ' selected' : ''} title="Instantaneous power">INST</option>
+                            <option value="max"${gaugeMetricL === 'max' ? ' selected' : ''} title="Running maximum">MAX</option>
+                            <option value="min"${gaugeMetricL === 'min' ? ' selected' : ''} title="Running minimum">MIN</option>
+                            <option value="dev"${gaugeMetricL === 'dev' ? ' selected' : ''} title="Deviation">DEV</option>
                         </select>
                         <select class="gauge-display-select" id="meter-${sid}-gauge-display-L" aria-label="Left gauge display mode">
-                            <option value="gauge"${gaugeDisplayL === 'gauge' ? ' selected' : ''}>Gauge + Readout</option>
-                            <option value="numeric"${gaugeDisplayL === 'numeric' ? ' selected' : ''}>Large Numeric</option>
+                            <option value="gauge"${gaugeDisplayL === 'gauge' ? ' selected' : ''}>Gauge</option>
+                            <option value="numeric"${gaugeDisplayL === 'numeric' ? ' selected' : ''}>Numeric</option>
                         </select>
                     </div>
           <canvas id="meter-${sid}-gauge-canvas-L" class="meter-gauge-radial-canvas" role="img" aria-label="Left gauge"></canvas>
@@ -773,16 +773,16 @@ ${remoteName && !this._pairedHostAllows?.(record.remoteHost, 'firmware') ? '' : 
         <div class="meter-gauge-radial-panel">
                     <div class="meter-gauge-panel-controls">
                         <select class="gauge-metric-select" id="meter-${sid}-gauge-metric-R" aria-label="Right gauge metric">
-                            <option value="avg"${gaugeMetricR === 'avg' ? ' selected' : ''}>AVG — Average Power</option>
-                            <option value="peak"${gaugeMetricR === 'peak' ? ' selected' : ''}>PEP — Peak Envelope</option>
-                            <option value="inst"${gaugeMetricR === 'inst' ? ' selected' : ''}>INST — Instantaneous</option>
-                            <option value="max"${gaugeMetricR === 'max' ? ' selected' : ''}>MAX — Running Maximum</option>
-                            <option value="min"${gaugeMetricR === 'min' ? ' selected' : ''}>MIN — Running Minimum</option>
-                            <option value="dev"${gaugeMetricR === 'dev' ? ' selected' : ''}>DEV — Deviation</option>
+                            <option value="avg"${gaugeMetricR === 'avg' ? ' selected' : ''} title="Average power">AVG</option>
+                            <option value="peak"${gaugeMetricR === 'peak' ? ' selected' : ''} title="Peak envelope power">PEP</option>
+                            <option value="inst"${gaugeMetricR === 'inst' ? ' selected' : ''} title="Instantaneous power">INST</option>
+                            <option value="max"${gaugeMetricR === 'max' ? ' selected' : ''} title="Running maximum">MAX</option>
+                            <option value="min"${gaugeMetricR === 'min' ? ' selected' : ''} title="Running minimum">MIN</option>
+                            <option value="dev"${gaugeMetricR === 'dev' ? ' selected' : ''} title="Deviation">DEV</option>
                         </select>
                         <select class="gauge-display-select" id="meter-${sid}-gauge-display-R" aria-label="Right gauge display mode">
-                            <option value="gauge"${gaugeDisplayR === 'gauge' ? ' selected' : ''}>Gauge + Readout</option>
-                            <option value="numeric"${gaugeDisplayR === 'numeric' ? ' selected' : ''}>Large Numeric</option>
+                            <option value="gauge"${gaugeDisplayR === 'gauge' ? ' selected' : ''}>Gauge</option>
+                            <option value="numeric"${gaugeDisplayR === 'numeric' ? ' selected' : ''}>Numeric</option>
                         </select>
                     </div>
           <canvas id="meter-${sid}-gauge-canvas-R" class="meter-gauge-radial-canvas" role="img" aria-label="Right gauge"></canvas>
@@ -1294,8 +1294,81 @@ ${remoteName && !this._pairedHostAllows?.(record.remoteHost, 'firmware') ? '' : 
 
     // ─── Canvas resize / zoom repaint ─────────────────────────────────────────
 
+    // ─── Auto-fit ────────────────────────────────────────────────────────────
+    // How many columns show the cards largest. `groups` is the number of cards under each
+    // heading (each group starts a new row), `width` and `height` the room for cards and
+    // headings together, `headings` the height the headings take. A card is as tall as
+    // its gauges, which are as wide as half the card, so more columns make shorter cards:
+    // the answer is the column count whose gauges come out largest while every card still
+    // fits without scrolling. When nothing fits, the most columns that keep a gauge
+    // readable, so that the most cards are in view.
+    const FIT = { gap: 16, chrome: 118, inset: 44, ratio: 324 / 420, minGauge: 200, minCard: 300 };
+
+    DWMControl.prototype._boardFitPlan = function({ width, height, groups, headings }) {
+        const counts = (Array.isArray(groups) ? groups : []).map(n => Math.floor(Number(n) || 0)).filter(n => n > 0);
+        if (!counts.length || !(width > 0) || !(height > 0)) return { columns: 1, gaugeW: 0, fits: false };
+        const most = Math.max(...counts);
+        let best = null;
+        let widest = null;
+        for (let columns = 1; columns <= most; columns += 1) {
+            const cardW = (width - FIT.gap * (columns - 1)) / columns;
+            if (columns > 1 && cardW < FIT.minCard) break;
+            const rows = counts.reduce((sum, n) => sum + Math.ceil(n / columns), 0);
+            const perCard = (height - (Number(headings) || 0) - FIT.gap * (rows - 1)) / rows;
+            const byWidth = (cardW - FIT.inset) / 2;
+            const byHeight = (perCard - FIT.chrome) / FIT.ratio;
+            const plan = { columns, gaugeW: Math.round(Math.min(byWidth, byHeight)), fits: byHeight >= FIT.minGauge && byWidth >= FIT.minGauge / 2 };
+            if (plan.fits && (!best || plan.gaugeW > best.gaugeW)) best = plan;
+            if (byWidth >= FIT.minGauge) widest = { columns, gaugeW: Math.round(byWidth), fits: false };
+            else if (!widest) widest = { columns, gaugeW: Math.round(byWidth), fits: false };
+        }
+        return best || widest;
+    };
+
+    // Applies the plan to the board when its layout is Auto-Fit; any other layout keeps
+    // the columns its name says. Answers true when the columns changed.
+    DWMControl.prototype._fitBoard = function() {
+        const board = document.getElementById('meter-board');
+        if (!board) return false;
+        const before = board.style.gridTemplateColumns || '';
+        if (board.dataset.boardLayout !== 'auto-fit') {
+            this._boardFit = null;
+            board.style.gridTemplateColumns = '';
+            return before !== '';
+        }
+        const main = document.querySelector('.meter-page-main');
+        const groups = [];
+        let headings = 0;
+        let cards = 0;
+        for (const child of Array.from(board.children || [])) {
+            if (child.classList?.contains('board-section')) {
+                headings += (child.offsetHeight || 0) + FIT.gap;
+                if (child.classList.contains('board-section-host') || cards > 0) { groups.push(cards); cards = 0; }
+            } else if (['meter-card', 'swr-card', 'gain-card'].some(name => child.classList?.contains(name))) {
+                cards += 1;
+            }
+        }
+        groups.push(cards);
+        const style = typeof getComputedStyle === 'function' ? getComputedStyle(board) : null;
+        const padX = style ? (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0) : 32;
+        const padY = style ? (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0) : 32;
+        const above = main && typeof board.getBoundingClientRect === 'function' && typeof main.getBoundingClientRect === 'function'
+            ? Math.max(0, board.getBoundingClientRect().top - main.getBoundingClientRect().top + (main.scrollTop || 0)) : 0;
+        const plan = this._boardFitPlan({
+            width: (board.clientWidth || 0) - padX,
+            height: (main ? main.clientHeight : 0) - above - padY,
+            groups,
+            headings,
+        });
+        this._boardFit = plan;
+        const columns = `repeat(${plan.columns}, minmax(0, 1fr))`;
+        board.style.gridTemplateColumns = columns;
+        return before !== columns;
+    };
+
     DWMControl.prototype._repaintAllCanvases = function() {
       this._gaugeCapW = 0; // the window or the columns may have changed (_gaugeFitWidth)
+      this._fitBoard();
       document.querySelectorAll('canvas.meter-gauge-radial-canvas, canvas.meter-history-canvas').forEach(canvas => {
         delete canvas.dataset.cssWidth;
         delete canvas.dataset.cssHeight;
@@ -1332,6 +1405,13 @@ ${remoteName && !this._pairedHostAllows?.(record.remoteHost, 'firmware') ? '' : 
 
         this._canvasResizeObserver = new ResizeObserver(repaint);
         this._canvasResizeObserver.observe(main);
+
+        // A card or a heading came or went: Auto-Fit may want other columns.
+        const board = document.getElementById('meter-board');
+        if (board && typeof MutationObserver === 'function') {
+            this._boardFitObserver = new MutationObserver(() => { if (this._fitBoard()) repaint(); });
+            this._boardFitObserver.observe(board, { childList: true });
+        }
 
         // Also repaint when device pixel ratio changes (Electron Ctrl+/- zoom)
         const trackDprChange = () => {

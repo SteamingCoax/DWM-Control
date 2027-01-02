@@ -1397,10 +1397,37 @@
     gap: 4px;
 }
 
+/* The two choices of a gauge sit in its top corners, over the drawing, so they take no
+   height from it: which power on the left, gauge or number on the right. */
+.meter-gauge-radial-panel {
+    position: relative;
+}
+
 .meter-gauge-panel-controls {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  right: 4px;
+  z-index: 1;
   display: flex;
+  justify-content: space-between;
   gap: 6px;
-  flex-wrap: wrap;
+  pointer-events: none;
+}
+
+.meter-gauge-panel-controls select {
+  pointer-events: auto;
+  flex: 0 0 auto;
+  background: transparent;
+  border-color: transparent;
+  font-size: 12px;
+  padding: 2px 4px;
+}
+
+.meter-gauge-panel-controls select:hover,
+.meter-gauge-panel-controls select:focus-visible {
+  border-color: var(--border-medium, rgba(128, 128, 128, 0.5));
+  background: var(--bg-hover, rgba(128, 128, 128, 0.15));
 }
 
 .gauge-metric-select {
@@ -3372,11 +3399,22 @@
     color: var(--text-primary);
 }
 
+/* A line between one Meter Host and the next; none above the first, nor straight under
+   a Site's heading, which has its own. */
 .board-section-host {
-    padding: 2px 2px 0;
+    border-top: 1px solid var(--border-color, rgba(128, 128, 128, 0.3));
+    padding: 14px 2px 0;
+    margin-top: 6px;
     font-size: 14px;
     font-weight: 600;
     color: var(--text-primary);
+}
+
+.meter-board > .board-section-host:first-child,
+.board-section-site + .board-section-host {
+    border-top: none;
+    padding-top: 2px;
+    margin-top: 0;
 }
 
 .board-section-detail {

@@ -83,6 +83,10 @@
     // out once per repaint (_repaintAllCanvases clears it). Elsewhere, the full width.
     DWMControl.prototype._gaugeFitWidth = function(canvas, cssW) {
         if (!canvas || typeof canvas.closest !== 'function' || !canvas.closest('.meter-board')) return cssW;
+        if (!(this._gaugeCapW > 0) && this._boardFit && this._boardFit.gaugeW > 0) {
+            // Auto-Fit worked out how large a gauge may be (_fitBoard in control.js).
+            this._gaugeCapW = Math.max(200, this._boardFit.gaugeW);
+        }
         if (!(this._gaugeCapW > 0)) {
             const main = document.querySelector('.meter-page-main');
             const board = document.getElementById('meter-board');
@@ -97,7 +101,7 @@
             // Above the cards: the bar and a heading or two. Around a gauge: the card's
             // header, toolbar and selects.
             const perCard = (mainH - 96) / rows - 16;
-            const gaugeH = perCard - 150;
+            const gaugeH = perCard - 118;
             this._gaugeCapW = Math.max(200, Math.round(gaugeH * 420 / 324));
         }
         return Math.min(cssW, this._gaugeCapW);
