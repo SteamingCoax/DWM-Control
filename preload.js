@@ -133,6 +133,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   pairedHostFwDevices: (key) => ipcRenderer.invoke('paired-host-fw-devices', { key }),
   pairedHostFwUpload: (key, device) => ipcRenderer.invoke('paired-host-fw-upload', { key, device }),
   pairedHostsSites: () => ipcRenderer.invoke('paired-hosts-sites', {}),
+  pairedHostsSiteSchematic: (site) => ipcRenderer.invoke('paired-hosts-site-schematic', { site }),
+  pairedHostsSetSiteSchematic: (site, nodes, connections) => ipcRenderer.invoke('paired-hosts-set-site-schematic', { site, nodes, connections }),
   pairedHostSetSite: (id, site) => ipcRenderer.invoke('paired-host-set-site', { id, site }),
   pairedHostsSetSiteItem: (site, item) => ipcRenderer.invoke('paired-hosts-set-site-item', { site, item }),
   pairedHostsRemoveSiteItem: (site, item) => ipcRenderer.invoke('paired-hosts-remove-site-item', { site, item }),

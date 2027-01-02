@@ -828,6 +828,7 @@ app.on('before-quit', () => {
   if (network) network.dispose().catch(() => {});
   if (hostLinks) hostLinks.stop();
   if (siteExchange) siteExchange.stop();
+  if (schematicExchange) schematicExchange.stop();
   if (core) core.firmware.cleanup();
 });
 
@@ -912,7 +913,9 @@ function getHostLinks() {
     hostLinks.on('event', (payload) => sendToWindow('paired-hosts-event', payload));
     // The Sites they keep, and when one can be written to or is gone (lib/core/site-exchange.js).
     hostLinks.on('sites', (said) => getSiteExchange().hear(said.host, said.sites));
+    hostLinks.on('schematics', () => settleSchematics());
     const writable = new Map(); // Meter Host id -> whether it could be handed a Site when last seen
+    const reached = new Map();  // Meter Host id -> whether it was connected when last seen
     hostLinks.on('event', (payload) => {
       const exchange = getSiteExchange();
       if (payload.type === 'hosts') exchange.lostExcept(payload.hosts.map((host) => host.id));
@@ -922,7 +925,9 @@ function getHostLinks() {
       if (state !== 'connected') exchange.lost(id);
       // Only when it becomes writable: a Meter Host says many things that change nothing here.
       if (can && !writable.get(id)) settleSites();
+      else if (state === 'connected' && !reached.get(id)) settleSchematics(); // one that may only be read
       writable.set(id, can);
+      reached.set(id, state === 'connected');
     });
     hostLinks.start();
   }
@@ -1003,7 +1008,10 @@ function getSiteExchange() {
         };
       },
     });
-    siteExchange.on('changed', () => sendToWindow('paired-hosts-event', { type: 'sites', ...sitesAnswer({ success: true }) }));
+    siteExchange.on('changed', () => {
+      sendToWindow('paired-hosts-event', { type: 'sites', ...sitesAnswer({ success: true }) });
+      settleSchematics(); // a Site that came or went takes its schematic with it
+    });
     getCore().onSitesChanged = settleSites; // a phone changed a Site kept on this computer
   }
   return siteExchange;
@@ -1011,9 +1019,57 @@ function getSiteExchange() {
 
 function settleSites() {
   try {
-    getSiteExchange().settle().catch((error) => console.error('Sites:', error && error.message));
+    getSiteExchange().settle().then(settleSchematics, (error) => console.error('Sites:', error && error.message));
   } catch (error) {
     console.error('Sites:', error && error.message);
+  }
+}
+
+// The schematic of each Site (lib/core/site-schematics.js): this window's copies, kept
+// in step with the Meter Hosts the Site names by lib/core/schematic-exchange.js.
+let localSchematics = null;
+function getLocalSchematics() {
+  if (!localSchematics) {
+    const { SiteSchematics } = require('./lib/core/site-schematics');
+    localSchematics = new SiteSchematics({ userDataDir: app.getPath('userData'), fileName: 'site-schematics.json', local: true });
+  }
+  return localSchematics;
+}
+
+let schematicExchange = null;
+function getSchematicExchange() {
+  if (!schematicExchange) {
+    const { SchematicExchange } = require('./lib/core/schematic-exchange');
+    const checked = require('./lib/core/host-data');
+    schematicExchange = new SchematicExchange({
+      local: getLocalSchematics(),
+      sites: () => getLocalSites().list(),
+      peers: () => {
+        const peers = hostLinks ? hostLinks.schematicPeers() : [];
+        const own = thisMeterHost();
+        // This computer's own record: what a phone put there is checked like anything another Meter Host says.
+        if (own) {
+          peers.push({
+            id: own.k,
+            list: async () => checked.schematicVersions(getCore().keptSchematics()),
+            get: async (site) => checked.schematic(getCore().keptSchematic(site)),
+            send: async (schematic) => getCore().keepSchematic(schematic),
+          });
+        }
+        return peers;
+      },
+    });
+    schematicExchange.on('changed', ({ site }) => sendToWindow('paired-hosts-event', { type: 'schematic', site }));
+    getCore().onSchematicsChanged = settleSchematics; // a phone changed one kept on this computer
+  }
+  return schematicExchange;
+}
+
+function settleSchematics() {
+  try {
+    getSchematicExchange().settle().catch((error) => console.error('Site schematics:', error && error.message));
+  } catch (error) {
+    console.error('Site schematics:', error && error.message);
   }
 }
 
@@ -1072,6 +1128,27 @@ ipcMain.handle('paired-hosts-remove-site-item', pairedHostsAnswer((_hosts, { sit
   const answer = sitesAnswer(getLocalSites().removeItem(site, item));
   settleSites();
   return answer;
+}));
+// The schematic of a Site, for the Schematic tab: read, and replaced by what this window drew.
+const liveSite = (id) => (typeof id === 'string' ? getLocalSites().list().find((site) => site.id === id.toUpperCase()) : null) || null;
+ipcMain.handle('paired-hosts-site-schematic', pairedHostsAnswer((_hosts, { site }) => {
+  const kept = liveSite(site);
+  if (!kept) return { success: false, code: 'NO_SITE', error: 'That site is no longer there.' };
+  return { success: true, schematic: getLocalSchematics().get(kept.id) };
+}));
+ipcMain.handle('paired-hosts-set-site-schematic', pairedHostsAnswer((_hosts, { site, nodes, connections }) => {
+  const kept = liveSite(site);
+  if (!kept) return { success: false, code: 'NO_SITE', error: 'That site is no longer there.' };
+  const local = getLocalSchematics();
+  const before = local.list().find((entry) => entry.site === kept.id);
+  const now = Date.now();
+  const version = before ? { rev: before.rev + 1, at: Math.max(before.at + 1, now) } : { rev: 1, at: now };
+  const answer = local.put({ site: kept.id, ...version, nodes, connections }, { known: () => true, made: true });
+  if (!answer.success) {
+    return { success: false, code: answer.code, error: answer.code === 'BAD_REQUEST' ? 'This drawing cannot be kept in a site: it is too large, or a part of it cannot be shared.' : answer.error };
+  }
+  settleSchematics();
+  return { success: true, schematic: answer.schematic };
 }));
 ipcMain.handle('paired-hosts-remove-site', pairedHostsAnswer((_hosts, { id }) => {
   const answer = sitesAnswer(getLocalSites().remove(id));

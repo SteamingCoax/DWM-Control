@@ -1,5 +1,5 @@
 // Other Meter Hosts this computer is paired with (docs/adr/0006): their Meters on the
-// Control tab, and the list in Settings › Network where one is paired or forgotten.
+// Control tab, under headings that carry what can be done with each, and the dialog that pairs one.
 //
 // This window never talks to another computer. The main process does (lib/core/
 // host-links.js), checks everything it is told, and sends the result here as
@@ -839,7 +839,7 @@
 
     // ─── Add a Meter Host: the dialog (index.html #add-host-dialog) ───────────
     //
-    // Opened from the Control tab, where the meters are, and from Settings › Network.
+    // Opened from the Control tab, where the meters are.
     // Two steps: the pairing code, which says whose it is without anything being sent,
     // then that computer's password. Nothing is remembered until the password is
     // accepted by the computer that shows the code's key (lib/core/paired-hosts.js).
