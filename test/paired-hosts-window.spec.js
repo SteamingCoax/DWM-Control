@@ -682,11 +682,11 @@ describe('the Control tab grouped by Site and Meter Host', () => {
     await ctl.setupPairedHosts();
     ctl._hostSyncMeters([]); // no meters on this computer
     // One Site and nothing outside it: its name is left off, the Meter Hosts are enough.
-    assert.deepEqual(shape(), ['- This computer (Meter Host · 0 meters)', '- Tower (0 meters)']);
+    assert.deepEqual(shape(), ['- This computer (0 meters)', '- Tower (0 meters)']);
     // A second Site, and each has its heading.
     main.sites = [site('Home', SELF), site('Hilltop', HOST)];
     await ctl._pairedLoadSites();
-    assert.deepEqual(shape(), ['# Home', '- This computer (Meter Host · 0 meters)', '# Hilltop', '- Tower (0 meters)']);
+    assert.deepEqual(shape(), ['# Home', '- This computer (0 meters)', '# Hilltop', '- Tower (0 meters)']);
 
     // Not set to be one, and no meters: it is not listed.
     main.self = null;

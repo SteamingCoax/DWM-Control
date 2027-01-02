@@ -380,7 +380,7 @@
             return `${n} ${n === 1 ? 'meter' : 'meters'}`;
         };
         const section = (keyPin) => {
-            if (self && keyPin === self.id) return { id: 'host:self', kind: 'host', host: null, title: 'This computer', remote: false, detail: `Meter Host · ${count(null)}` };
+            if (self && keyPin === self.id) return { id: 'host:self', kind: 'host', host: null, title: 'This computer', remote: false, detail: count(null) };
             const link = this.pairedHosts?.get(keyPin);
             // A Meter Host a Site names that this computer is not paired with is not on
             // the board: nothing can be done with it here. It is listed in Settings ›
