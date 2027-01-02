@@ -3447,10 +3447,53 @@
 }
 
 .meter-board > .board-section-host:first-child,
+.board-section-switch + .board-section-host,
 .board-section-site + .board-section-host {
     border-top: none;
     padding-top: 2px;
     margin-top: 0;
+}
+
+/* A card of a Site that is not the one on show. */
+.meter-board > [hidden] {
+    display: none !important;
+}
+
+/* One site at a time: the Sites to pick from, above the cards. */
+.board-section-switch {
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 2px 2px 10px;
+    border-bottom: 1px solid var(--border-color, rgba(128, 128, 128, 0.3));
+}
+
+.board-site-tab {
+    padding: 5px 12px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-secondary, var(--text-primary));
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.board-site-tab:hover {
+    background: var(--bg-hover, rgba(128, 128, 128, 0.18));
+    color: var(--text-primary);
+}
+
+.board-site-tab[aria-pressed="true"] {
+    background: var(--bg-hover, rgba(128, 128, 128, 0.18));
+    border-color: var(--border-color, rgba(128, 128, 128, 0.3));
+    color: var(--text-primary);
+}
+
+.board-site-tab:focus-visible {
+    outline: 2px solid var(--accent-color, #4a9eff);
+    outline-offset: 1px;
 }
 
 .board-section-head {

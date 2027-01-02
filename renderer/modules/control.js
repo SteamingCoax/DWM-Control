@@ -624,6 +624,15 @@
           }
         });
 
+        // A card the headings leave out (another Site, while one is shown at a time) stays
+        // in the board, out of sight, so that it keeps its readings and its place.
+        const shown = new Set(sequence.filter(entry => entry.token).map(entry => entry.token));
+        board.querySelectorAll(BOARD_CARDS).forEach(el => {
+          const token = this._cardTokenFromElement(el);
+          const hide = Boolean(sections) && Boolean(token) && !shown.has(token);
+          if (Boolean(el.hidden) !== hide) el.hidden = hide;
+        });
+
         // Keep meter-only order synced to the board's current meter sequence.
         this.config.meterCardOrder = nextMeterOrder;
 
@@ -1344,7 +1353,7 @@ ${remoteName && !this._pairedHostAllows?.(record.remoteHost, 'firmware') ? '' : 
             if (child.classList?.contains('board-section')) {
                 headings += (child.offsetHeight || 0) + FIT.gap;
                 if (child.classList.contains('board-section-host') || cards > 0) { groups.push(cards); cards = 0; }
-            } else if (['meter-card', 'swr-card', 'gain-card'].some(name => child.classList?.contains(name))) {
+            } else if (!child.hidden && ['meter-card', 'swr-card', 'gain-card'].some(name => child.classList?.contains(name))) {
                 cards += 1;
             }
         }

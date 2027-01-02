@@ -416,7 +416,30 @@
         // One Site and nothing outside it: its name over the whole board says nothing,
         // so the Meter Hosts are shown without it.
         const siteHeadings = all.filter(s => s.kind === 'site');
-        return siteHeadings.length === 1 ? all.filter(s => s.kind !== 'site') : all;
+        if (siteHeadings.length === 1) return all.filter(s => s.kind !== 'site');
+        // One site at a time (Settings › Meters and board): a row of the Sites to pick
+        // from, and only the chosen one's Meter Hosts under it.
+        if (this.config && this.config.boardSites === 'one' && siteHeadings.length > 1) {
+            const chosen = siteHeadings.find(s => s.id === this.config.boardSite) || siteHeadings[0];
+            const from = all.indexOf(chosen) + 1;
+            const next = all.findIndex((s, index) => index >= from && s.kind === 'site');
+            const hosts = all.slice(from, next === -1 ? all.length : next);
+            const one = [{
+                id: 'switch', kind: 'switch', site: chosen.id, title: chosen.title, menu: Boolean(chosen.menu),
+                choices: siteHeadings.map(s => ({ id: s.id, title: s.title, current: s === chosen })),
+            }].concat(hosts);
+            one.only = chosen.id;
+            return one;
+        }
+        return all;
+    };
+
+    P._boardShowSite = function(id) {
+        if (!this.config || this.config.boardSite === id) return;
+        this.config.boardSite = id;
+        this.saveConfig?.();
+        this._hostDrawBoard();
+        this._repaintAllCanvases?.(); // cards that were out of sight have no size yet
     };
 
     // ─── Comparisons kept in a Site ─────────────────────────────────────────────
@@ -587,6 +610,25 @@
             }
         }
         closeSite();
+        // One site at a time: of what is left, only what compares this Site's Meters. A
+        // comparison no Site keeps is shown with the Meter Host of its first Meter.
+        if (sections.only) {
+            const shown = new Set(sections.filter(section => section.kind === 'host').map(section => section.host));
+            const here = (token) => {
+                const type = COMPARISONS.find(({ kind }) => token.startsWith(`${kind}:`));
+                const cfg = type && (this.config[type.list] || []).find(entry => `${type.kind}:${entry.id}` === token);
+                if (!cfg) return false;
+                if (cfg.item) return `site:${cfg.item.site}` === sections.only;
+                const first = cfg[type.first] ? this.meterRegistry.get(cfg[type.first]) : null;
+                return !first || shown.has(first.remoteHost || null);
+            };
+            const compared = boardOrder.filter(token => !used.has(token) && here(token));
+            if (compared.length) {
+                sequence.push({ section: { id: 'site:comparisons', kind: 'site', title: 'Comparisons' } });
+                for (const token of compared) sequence.push({ token });
+            }
+            return sequence;
+        }
         const rest = boardOrder.filter(token => !used.has(token) && (isComparison(token) || meterOf(token)));
         if (rest.length) {
             sequence.push({ section: { id: 'site:comparisons', kind: 'site', title: 'Comparisons' } });
@@ -602,6 +644,10 @@
         const fix = section.fix ? `<button type="button" class="btn btn-secondary btn-small board-section-fix" data-section-action="${esc(section.fix.action)}" aria-label="${esc(section.fix.label)}, ${esc(section.title)}">${esc(section.fix.label)}</button>` : '';
         const more = section.menu ? `<button type="button" class="board-section-more" data-section-action="menu" aria-haspopup="menu" aria-expanded="false" aria-label="More for ${esc(section.title)}" title="More"><span aria-hidden="true">⋯</span></button>` : '';
         const actions = fix || more ? `<span class="board-section-actions">${fix}${more}</span>` : '';
+        if (section.kind === 'switch') {
+            const tabs = (section.choices || []).map(choice => `<button type="button" class="board-site-tab" data-section-action="show-site" data-site="${esc(choice.id)}" aria-pressed="${choice.current ? 'true' : 'false'}">${esc(choice.title)}</button>`).join('');
+            return `<div class="board-section board-section-switch" data-section-id="switch" role="group" aria-label="Site">${tabs}${actions}</div>`;
+        }
         return `<div class="board-section board-section-${section.kind === 'site' ? 'site' : 'host'}${section.remote ? ' board-section-remote' : ''}" data-section-id="${esc(section.id)}"><span class="board-section-head" role="heading" aria-level="2"><span class="board-section-title">${esc(section.title)}</span>${remote}${detail}</span>${actions}</div>`;
     };
 
@@ -610,7 +656,7 @@
     // The menu of a heading, by what it is a heading of.
     P._sectionMenu = function(section) {
         if (!section || !section.menu) return [];
-        if (section.kind === 'site') return [{ id: 'rename-site', label: 'Rename…' }, { id: 'remove-site', label: 'Remove…' }];
+        if (section.kind === 'site' || section.kind === 'switch') return [{ id: 'rename-site', label: 'Rename…' }, { id: 'remove-site', label: 'Remove…' }];
         if (!section.host) return [{ id: 'site', label: 'Move to a site…' }];
         return [{ id: 'rename', label: 'Rename…' }, { id: 'site', label: 'Move to a site…' }, { id: 'forget', label: 'Forget…' }];
     };
@@ -698,6 +744,7 @@
             const id = head.getAttribute('data-section-id');
             const action = button.getAttribute('data-section-action');
             if (action === 'menu') this._boardMenuOpen(button, id);
+            else if (action === 'show-site') { this._boardMenuClose(false); this._boardShowSite(button.getAttribute('data-site')); }
             else { this._boardMenuClose(false); this._sectionDo(id, action); }
         });
         document.getElementById('board-menu')?.addEventListener('keydown', (event) => this._boardMenuKey(event));
@@ -712,8 +759,8 @@
         if (!section) return;
         const ask = async (call) => { try { return await call(); } catch (error) { return { success: false, error: error.message }; } };
         const problem = (res) => (res && res.success ? null : this._pairedFailureText(res));
-        if (section.kind === 'site') {
-            const siteId = id.slice(5);
+        if (section.kind === 'site' || section.kind === 'switch') {
+            const siteId = (section.kind === 'switch' ? section.site : id).slice(5);
             if (action === 'rename-site') {
                 this._boardAsk({
                     title: 'Rename the site', ok: 'Rename',

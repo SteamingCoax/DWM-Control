@@ -681,6 +681,42 @@ describe('the Control tab grouped by Site and Meter Host', () => {
     assert.doesNotMatch(ctl._boardSectionHtml(ctl._boardSections().find((s) => s.title === 'This computer')), /Remote/);
   });
 
+  it('shows one Site at a time when that is chosen, with the Sites to pick from', async () => {
+    main.hosts = [
+      { ...link(HOST), meters: [view(HOST, 'port:a')], history: {} },
+      { ...link(OTHER, { name: 'Barn' }), meters: [view(OTHER, 'port:z')], history: {} },
+    ];
+    main.sites = [site('Hill<top', HOST)];
+    await ctl.setupPairedHosts();
+    const a = `meter:${ctl._pairedRecords(HOST)[0].key}`;
+    const z = `meter:${ctl._pairedRecords(OTHER)[0].key}`;
+    ctl.config.swrCards = [{ id: 1, item: { site: main.sites[0].id, id: 'i1' } }, { id: 2, fwdKey: LOCAL }, { id: 3 }];
+    ctl.config.boardCardOrder = [a, z, `meter:${LOCAL}`, 'swr:1', 'swr:2', 'swr:3'];
+    ctl.config.boardSites = 'one';
+    const tokens = () => ctl._boardSequence(ctl._boardSections(), ctl.config.boardCardOrder).map((e) => (e.section ? `${e.section.kind}:${e.section.title}` : e.token));
+    // The first Site until another is chosen; only its Meter Host, Meters and comparisons.
+    assert.deepEqual(tokens(), ['switch:Hill<top', 'host:Tower', a, 'site:Comparisons', 'swr:1', 'swr:3']);
+    const bar = ctl._boardSections()[0];
+    assert.deepEqual(bar.choices.map((c) => [c.title, c.current]), [['Hill<top', true], ['Not in a site', false]]);
+    const html = ctl._boardSectionHtml(bar);
+    assert.match(html, /role="group" aria-label="Site"/);
+    assert.match(html, /data-section-action="show-site" data-site="site:[^"]+" aria-pressed="true">Hill&lt;top</);
+    assert.match(html, /data-site="site:none" aria-pressed="false">Not in a site</);
+    assert.deepEqual(ctl._sectionMenu(bar).map((item) => item.id), ['rename-site', 'remove-site']);
+
+    ctl._hostDrawBoard = () => {};
+    ctl._boardShowSite('site:none');
+    assert.equal(ctl.config.boardSite, 'site:none');
+    assert.deepEqual(tokens(), ['switch:Not in a site', 'host:This computer', `meter:${LOCAL}`, 'host:Barn', z, 'site:Comparisons', 'swr:2', 'swr:3']);
+    assert.deepEqual(ctl._sectionMenu(ctl._boardSections()[0]), [], 'nothing to rename there');
+    // A Site that is gone: the first one again.
+    ctl.config.boardSite = 'site:gone';
+    assert.equal(ctl._boardSections()[0].title, 'Hill<top');
+    // Every site on one board: as before.
+    ctl.config.boardSites = 'all';
+    assert.equal(ctl._boardSections()[0].kind, 'site');
+  });
+
   it('offers a fix beside a Meter Host only while something is wrong, and a menu on each heading', async () => {
     main.hosts = [
       { ...link(HOST), meters: [], history: {} },
