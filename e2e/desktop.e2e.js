@@ -118,7 +118,8 @@ describe('desktop app', { skip: enabled ? false : 'set DWM_E2E_DESKTOP=1 (needs 
     const addresses = await win.locator('#network-addresses code').allInnerTexts();
     assert.ok(addresses.length >= 1);
     assert.ok(addresses.every((a) => a.startsWith('https://') && a.endsWith(`:${port}`)), addresses.join(', '));
-    const shown = await win.locator('#network-fingerprint').innerText();
+    // Under More, so it is read whether or not that is open.
+    const shown = await win.locator('#network-fingerprint').textContent();
     assert.match(shown, /^This computer's certificate, SHA-256 fingerprint: ([0-9A-F]{2}:){31}[0-9A-F]{2}$/);
     // The pairing code for the phone app is drawn beside it.
     await win.locator('#network-pairing-qr svg path').waitFor();

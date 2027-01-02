@@ -63,11 +63,11 @@
                                 <p class="settings-help" id="network-encrypt-help">On by default. This computer makes its own certificate, so a browser asks once whether to trust it: check that it shows this fingerprint.</p>
                                 <p class="settings-help network-fingerprint" id="network-fingerprint"></p>
                             </div>
-                            <div class="settings-row settings-row-center">
-                                <p class="settings-help settings-row-grow" id="network-sessions-line">Connected browsers: <span id="network-sessions">None.</span></p>
-                                <button type="button" class="btn btn-secondary btn-small" id="network-sign-out-all">Sign out all browsers</button>
-                            </div>
                         </details>
+                        <div class="settings-row settings-row-center">
+                            <p class="settings-help settings-row-grow" id="network-sessions-line">Connected browsers: <span id="network-sessions">None.</span></p>
+                            <button type="button" class="btn btn-secondary btn-small" id="network-sign-out-all">Sign out all browsers</button>
+                        </div>
                     </div>
                     <div class="settings-group network-pairing" id="network-pairing" hidden>
                         <div class="settings-group-title" id="network-pairing-title">Pair a phone or another computer</div>
