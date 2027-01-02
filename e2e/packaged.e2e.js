@@ -52,7 +52,8 @@ describe('packaged app', { skip: outDir ? false : 'set DWM_E2E_PACKAGED to the b
     problems = [];
     win.on('pageerror', (error) => problems.push(`page error: ${error.message}`));
     win.on('console', (message) => { if (message.type() === 'error') problems.push(`console error: ${message.text()}`); });
-    await win.waitForFunction(() => typeof window.electronAPI === 'object' && document.querySelector('#settings-button'));
+    // The gear is in the page before the app has started: wait for the app, which listens to it.
+    await win.waitForFunction(() => typeof window.electronAPI === 'object' && Boolean(window.dwm) && document.querySelector('#settings-button'));
   });
 
   after(async () => {
