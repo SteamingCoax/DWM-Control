@@ -61,7 +61,7 @@ GET /api/events?client=<id>          text/event-stream
 | `remote-ready` | `{"epoch":"...","permissions":{...}}`. Sent when the stream opens. A new `epoch` means the Meter Host has forgotten this client: subscribe again. |
 | `remote-permissions` | The switches, when the owner changes them. |
 | `meters-event` | See below. |
-| `sites-event` | `{"type":"sites","sites":[...]}`: every Site kept, when one changes. See Sites. Sent to clients that called `meters-subscribe`. |
+| `sites-event` | `{"type":"sites","sites":[...]}`: every Site kept, when one changes. See Sites. Also `{"type":"schematics","schematics":[{site,rev,at}]}` when the schematic of a Site changes; a client that does not draw schematics ignores it. Sent to clients that called `meters-subscribe`. |
 
 A comment line arrives every 15 seconds. On reconnecting, `Last-Event-ID` replays what was missed, up to 256 events. Open the stream, wait for `remote-ready`, then subscribe.
 
@@ -88,6 +88,9 @@ The answer is `{"ok":true,"result":...}`, or `{"ok":false,"error":"..."}` for a 
 | `sites-list` | | none | `{success,sites}` |
 | `site-put` | `{site}` | sites | `{success,site}` |
 | `site-remove` | `{id,rev,at}` | sites | `{success,site}` |
+| `site-schematics-list` | | none | `{success,schematics}`: `[{site,rev,at}]` |
+| `site-schematic-get` | `{site}` | none | `{success,schematic}`, `null` when the Site has none |
+| `site-schematic-put` | `{schematic}` | sites | `{success,schematic}`: `{site,rev,at}` |
 
 A request the Meter Host could not carry out answers `result.success:false` with `error` and often `code` (`NO_METER`, `NOT_CONNECTED`, `BAD_SETTING`, `BAD_REQUEST`, `NOT_RUNNING`, or the meter's own `ERR_*`). Firmware update, files and raw commands are not part of the phone app's version 1.
 
@@ -158,3 +161,15 @@ A Site is a phone's grouping of Meter Hosts and of what compares their Meters (`
 A Meter Host belongs to one Site: keeping a Site removes its `hosts` from every other Site kept there, raising that Site's `rev`; a Site left with no Meter Host at all is marked removed.
 
 What a phone does with them: it takes each Site that is later than its own and adds the Meter Hosts it does not know, without a password. It sends each of its own Sites that is later to the Meter Hosts the Site names, where the `sites` switch allows. It never sends a Meter Host's password anywhere but to that Meter Host.
+
+### The schematic of a Site
+
+Added in January 2027, with the API number unchanged (`docs/adr/0007`). A Site has at most one schematic, kept beside it: `{"site","rev","at","nodes":[...],"connections":[...]}`. The phone app does not draw it yet; the desktop app does.
+
+- `site` is the Site's id. `rev` and `at` work as for a Site: the later version wins, for the whole drawing.
+- A node is `{"id","type","x","y","label","flipped","props"}`. `id` is up to 64 of `A-Z a-z 0-9 _ -`, `type` up to 24 of `a-z 0-9 -`, `label` one line of up to 64 characters. A property is a number, `true`, `false`, `null`, or a word of up to 64 of `A-Z a-z 0-9 space . _ -`.
+- A property whose name ends in `DeviceKey` (in any case) names a Meter as `host:<k>|<m>`, with `k` and `m` as in a Site's item, or is `null`. One that ends in `DeviceName` is text like a label. One that ends in `DeviceUid` is always kept as `null`.
+- A connection is `{"id","fromNodeId","fromPortId","toNodeId","toPortId"}` and joins two nodes of the drawing.
+- Limits: 128 nodes, 256 connections, 24 properties to a node, 128 KB for the whole drawing, one schematic to a Site.
+
+`site-schematic-put` keeps one only for a Site the Meter Host keeps, and answers `result.success:false` with `code` `BAD_REQUEST` (a part does not fit: nothing is kept), `NO_SITE`, `STALE` (with the version kept), `FULL` or `NOT_SAVED`. Removing a Site removes its schematic.
