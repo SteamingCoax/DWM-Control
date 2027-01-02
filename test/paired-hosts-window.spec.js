@@ -462,6 +462,12 @@ describe('Add a Meter Host', () => {
     const page = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
     const dialog = page.slice(page.indexOf('<dialog id="add-host-dialog"'), page.indexOf('</dialog>', page.indexOf('<dialog id="add-host-dialog"')));
     assert.match(dialog, /type="password" id="add-host-password"[^>]*autocomplete="off"/);
+    // Its frame and header are drawn by classes of the style sheet, which must have them.
+    const css = fs.readFileSync(path.join(__dirname, '..', 'styles-control.css'), 'utf8');
+    for (const name of ['app-settings-dialog', 'app-settings-header', 'add-host-body']) {
+      assert.match(dialog + page.slice(page.indexOf('<dialog id="add-host-dialog"'), page.indexOf('<dialog id="add-host-dialog"') + 200), new RegExp(`class="[^"]*${name}`));
+      assert.match(css, new RegExp(`^\\.${name} \\{`, 'm'), `.${name} has no style`);
+    }
     assert.match(dialog, /id="add-host-step-password" hidden/);
     const first = dialog.slice(dialog.indexOf('id="add-host-step-code"'), dialog.indexOf('id="add-host-step-check"'));
     assert.ok(first.indexOf('id="add-host-code"') < first.indexOf('id="add-host-address"'), 'the pairing code first, the address beneath it');
