@@ -95,7 +95,6 @@
                             </div>${perms}
                         </div>
                     </div>
-                    ${typeof this._renderPairedHosts === 'function' ? this._renderPairedHosts() : ''}
                 </div>
                 <div id="network-remote" class="network-remote" hidden>
                     <div class="settings-group">
@@ -292,7 +291,6 @@
     try {
       const state = await api.networkGetState();
       this._applyNetworkState(state);
-      this._refreshPairedHosts?.();
       return state;
     } catch (_) {
       return null; // bridge unavailable
@@ -363,7 +361,6 @@
   P._bindSettingsNetwork = function() {
     const $ = (id) => document.getElementById(id);
     const api = window.electronAPI;
-    this._bindPairedHosts?.();
 
     $('network-pairing-copy')?.addEventListener('click', () => this._networkCopyPairingCode());
     $('network-show-fingerprint')?.addEventListener('click', () => this._networkShowFingerprint());

@@ -3378,45 +3378,6 @@
     vertical-align: middle;
 }
 
-/* Settings › Network › Other Meter Hosts */
-.paired-hosts-list {
-    list-style: none;
-    margin: 8px 0;
-    padding: 0;
-}
-
-.paired-host {
-    padding: 6px 0;
-    border-bottom: 1px solid var(--border-color, rgba(128, 128, 128, 0.3));
-}
-
-.paired-host-line {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-}
-
-.paired-host-name {
-    font-weight: 600;
-}
-
-.paired-host-state {
-    flex: 1;
-    font-size: 12px;
-    color: var(--text-secondary, var(--text-primary));
-}
-
-.paired-host-note {
-    margin: 4px 0 0;
-    font-size: 12px;
-    color: var(--text-secondary, var(--text-primary));
-}
-
-.paired-host-none {
-    font-size: 12px;
-    color: var(--text-secondary, var(--text-primary));
-}
-
 /* Headings of the Control tab when it is grouped by Site and Meter Host. Each takes a
    whole row of the board, whatever its layout. */
 .board-section {
@@ -3581,7 +3542,7 @@
     color: var(--text-secondary, var(--text-primary));
 }
 
-.paired-host-site {
-    margin-top: 4px;
-    font-size: 12px;
+/* Meter Hosts a Site names that are not paired here: one quiet line, not a heading. */
+.board-section-note {
+    padding: 2px 2px 0;
 }
