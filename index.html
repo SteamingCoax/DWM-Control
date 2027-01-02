@@ -483,6 +483,30 @@
         </div>
     </dialog>
 
+    <dialog id="board-ask-dialog" class="app-settings-dialog add-host-dialog" aria-labelledby="board-ask-title">
+        <div class="app-settings-header">
+            <h2 id="board-ask-title"></h2>
+            <button type="button" id="board-ask-close" class="btn btn-text btn-small" aria-label="Close">✕</button>
+        </div>
+        <div class="add-host-body">
+            <p class="settings-help" id="board-ask-about"></p>
+            <div id="board-ask-choice-field" hidden>
+                <label class="sv-props-label" for="board-ask-choice" id="board-ask-choice-label"></label>
+                <select id="board-ask-choice" class="sv-props-select"></select>
+            </div>
+            <div id="board-ask-text-field" hidden>
+                <label class="sv-props-label" for="board-ask-text" id="board-ask-text-label"></label>
+                <input type="text" id="board-ask-text" class="sv-props-input" autocomplete="off" spellcheck="false" aria-describedby="board-ask-about board-ask-status">
+            </div>
+            <div class="add-host-actions">
+                <button type="button" class="btn btn-secondary" id="board-ask-cancel">Cancel</button>
+                <button type="button" class="btn btn-primary" id="board-ask-ok">OK</button>
+            </div>
+            <p class="settings-help add-host-status" id="board-ask-status" role="status" aria-live="polite"></p>
+        </div>
+    </dialog>
+    <div id="board-menu" class="board-menu" role="menu" hidden></div>
+
     <div id="a11y-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
     <div id="a11y-alert" class="sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
 

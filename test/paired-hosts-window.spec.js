@@ -676,9 +676,89 @@ describe('the Control tab grouped by Site and Meter Host', () => {
     ]);
     const tower = ctl._boardSections().find((s) => s.title === 'Tower');
     assert.equal(tower.remote, true);
-    assert.match(ctl._boardSectionHtml(tower), /class="board-section board-section-host board-section-remote"[^>]*role="heading"/);
+    assert.match(ctl._boardSectionHtml(tower), /class="board-section board-section-host board-section-remote"[^>]*><span class="board-section-head" role="heading" aria-level="2">/);
     assert.match(ctl._boardSectionHtml(tower), /meter-remote-badge">Remote</);
     assert.doesNotMatch(ctl._boardSectionHtml(ctl._boardSections().find((s) => s.title === 'This computer')), /Remote/);
+  });
+
+  it('shows one Site at a time when that is chosen, with the Sites to pick from', async () => {
+    main.hosts = [
+      { ...link(HOST), meters: [view(HOST, 'port:a')], history: {} },
+      { ...link(OTHER, { name: 'Barn' }), meters: [view(OTHER, 'port:z')], history: {} },
+    ];
+    main.sites = [site('Hill<top', HOST)];
+    await ctl.setupPairedHosts();
+    const a = `meter:${ctl._pairedRecords(HOST)[0].key}`;
+    const z = `meter:${ctl._pairedRecords(OTHER)[0].key}`;
+    ctl.config.swrCards = [{ id: 1, item: { site: main.sites[0].id, id: 'i1' } }, { id: 2, fwdKey: LOCAL }, { id: 3 }];
+    ctl.config.boardCardOrder = [a, z, `meter:${LOCAL}`, 'swr:1', 'swr:2', 'swr:3'];
+    ctl.config.boardSites = 'one';
+    const tokens = () => ctl._boardSequence(ctl._boardSections(), ctl.config.boardCardOrder).map((e) => (e.section ? `${e.section.kind}:${e.section.title}` : e.token));
+    // The first Site until another is chosen; only its Meter Host, Meters and comparisons.
+    assert.deepEqual(tokens(), ['switch:Hill<top', 'host:Tower', a, 'site:Comparisons', 'swr:1', 'swr:3']);
+    const bar = ctl._boardSections()[0];
+    assert.deepEqual(bar.choices.map((c) => [c.title, c.current]), [['Hill<top', true], ['Not in a site', false]]);
+    const html = ctl._boardSectionHtml(bar);
+    assert.match(html, /role="group" aria-label="Site"/);
+    assert.match(html, /data-section-action="show-site" data-site="site:[^"]+" aria-pressed="true">Hill&lt;top</);
+    assert.match(html, /data-site="site:none" aria-pressed="false">Not in a site</);
+    assert.deepEqual(ctl._sectionMenu(bar).map((item) => item.id), ['rename-site', 'remove-site']);
+
+    ctl._hostDrawBoard = () => {};
+    ctl._boardShowSite('site:none');
+    assert.equal(ctl.config.boardSite, 'site:none');
+    assert.deepEqual(tokens(), ['switch:Not in a site', 'host:This computer', `meter:${LOCAL}`, 'host:Barn', z, 'site:Comparisons', 'swr:2', 'swr:3']);
+    assert.deepEqual(ctl._sectionMenu(ctl._boardSections()[0]), [], 'nothing to rename there');
+    // A Site that is gone: the first one again.
+    ctl.config.boardSite = 'site:gone';
+    assert.equal(ctl._boardSections()[0].title, 'Hill<top');
+    // Every site on one board: as before.
+    ctl.config.boardSites = 'all';
+    assert.equal(ctl._boardSections()[0].kind, 'site');
+  });
+
+  it('offers a fix beside a Meter Host only while something is wrong, and a menu on each heading', async () => {
+    main.hosts = [
+      { ...link(HOST), meters: [], history: {} },
+      { ...link(OTHER, { name: 'Ba<rn', state: 'unreachable', error: 'The Meter Host does not answer.' }), meters: [], history: {} },
+    ];
+    main.self = { id: SELF, name: 'Shack-Mac' };
+    main.sites = [site('Home', SELF), site('Hilltop', HOST)];
+    await ctl.setupPairedHosts();
+    const find = (title) => ctl._boardSections().find((s) => s.title === title);
+    assert.equal(find('Tower').fix, undefined);
+    assert.deepEqual(find('Ba<rn').fix, { action: 'retry', label: 'Try again' });
+    const html = ctl._boardSectionHtml(find('Ba<rn'));
+    assert.match(html, /data-section-action="retry" aria-label="Try again, Ba&lt;rn">Try again</);
+    assert.match(html, /data-section-action="menu" aria-haspopup="menu" aria-expanded="false" aria-label="More for Ba&lt;rn"/);
+    assert.doesNotMatch(html, /<rn/);
+    assert.doesNotMatch(ctl._boardSectionHtml(find('Tower')), /board-section-fix/);
+    ctl._pairedApplyHost(link(OTHER, { name: 'Barn', state: 'needs-password', error: 'Type this Meter Host\'s password to connect.' }));
+    assert.deepEqual(find('Barn').fix, { action: 'password', label: 'Type password' });
+    ctl._pairedApplyHost(link(OTHER, { name: 'Barn', state: 'waiting', error: 'Too many sign-in attempts.' }));
+    assert.equal(find('Barn').fix, undefined, 'nothing to press while that computer asked for a wait');
+
+    const ids = (title) => ctl._sectionMenu(find(title)).map((item) => item.id);
+    assert.deepEqual(ids('Tower'), ['rename', 'site', 'forget']);
+    assert.deepEqual(ids('This computer'), ['site']);
+    assert.deepEqual(ids('Hilltop'), ['rename-site', 'remove-site']);
+    assert.deepEqual(ids('Not in a site'), []);
+  });
+
+  it('asks the main process for what a heading offers', async () => {
+    main.hosts = [{ ...link(HOST, { state: 'unreachable', error: 'x' }), meters: [], history: {} }];
+    await ctl.setupPairedHosts();
+    const calls = [];
+    const api = globalThis.window.electronAPI;
+    api.pairedHostTryAgain = async (id) => { calls.push(['again', id]); return { success: true }; };
+    api.pairedHostForget = async (id) => { calls.push(['forget', id]); return { success: true }; };
+    await ctl._sectionDo(`host:${HOST}`, 'retry');
+    globalThis.window.confirm = () => false;
+    await ctl._sectionDo(`host:${HOST}`, 'forget');
+    globalThis.window.confirm = () => true;
+    await ctl._sectionDo(`host:${HOST}`, 'forget');
+    await ctl._sectionDo('host:nobody', 'forget');
+    assert.deepEqual(calls, [['again', HOST], ['forget', HOST]]);
   });
 
   it('shows this computer as a Meter Host when it is set to be one, with or without meters', async () => {

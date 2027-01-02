@@ -282,7 +282,7 @@ describe('paired Meter Hosts stay on this computer', () => {
   const channels = [...main.matchAll(/ipcMain\.handle\('(paired-hosts?-[a-z-]+)'/g)].map((m) => m[1]);
 
   it('are reachable from this window only: not from the core, a browser or a phone', () => {
-    assert.deepEqual(channels.sort(), ['paired-host-add', 'paired-host-forget', 'paired-host-fw-devices', 'paired-host-fw-download', 'paired-host-fw-upload', 'paired-host-look-at', 'paired-host-raw-close', 'paired-host-raw-write', 'paired-host-read-code', 'paired-host-rename', 'paired-host-set-password', 'paired-host-set-site', 'paired-hosts-list', 'paired-hosts-remove-site', 'paired-hosts-remove-site-item', 'paired-hosts-rename-site', 'paired-hosts-set-site-item', 'paired-hosts-sites', 'paired-hosts-subscribe']);
+    assert.deepEqual(channels.sort(), ['paired-host-add', 'paired-host-forget', 'paired-host-fw-devices', 'paired-host-fw-download', 'paired-host-fw-upload', 'paired-host-look-at', 'paired-host-raw-close', 'paired-host-raw-write', 'paired-host-read-code', 'paired-host-rename', 'paired-host-set-password', 'paired-host-set-site', 'paired-host-try-again', 'paired-hosts-list', 'paired-hosts-remove-site', 'paired-hosts-remove-site-item', 'paired-hosts-rename-site', 'paired-hosts-set-site-item', 'paired-hosts-sites', 'paired-hosts-subscribe']);
     for (const channel of channels) assert.equal(channel in CHANNELS, false, `${channel} is in the core`);
     for (const file of ['lib/web/client/bridge.js', 'lib/web/remote-app.js', 'lib/core/app-core.js', 'lib/web/headless.js']) {
       assert.doesNotMatch(read(file), /paired-?host/i, `${file} knows about paired Meter Hosts`);

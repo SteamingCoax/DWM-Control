@@ -234,6 +234,14 @@
                                 ${BOARD_LAYOUTS.map(([v, t]) => option(v, t, boardLayout)).join('')}
                             </select>
                         </div>
+                        <div class="sv-props-field">
+                            <label class="sv-props-label" for="global-board-sites">Sites</label>
+                            <select id="global-board-sites" class="sv-props-select" aria-describedby="global-board-sites-help">
+                                ${option('all', 'Every site on one board', this.config.boardSites === 'one' ? 'one' : 'all')}
+                                ${option('one', 'One site at a time', this.config.boardSites === 'one' ? 'one' : 'all')}
+                            </select>
+                            <p class="settings-help" id="global-board-sites-help">With more than one site, show them all under headings, or one at a time with the sites to pick from above the cards.</p>
+                        </div>
                     </div>
                     <div class="settings-group">
                         <div class="settings-group-title">Comparison cards</div>
@@ -338,6 +346,16 @@
     if (boardLayoutSelect) {
       boardLayoutSelect.addEventListener('change', () => {
         this._applyBoardLayout(boardLayoutSelect.value, true);
+      });
+    }
+
+    const boardSitesSelect = document.getElementById('global-board-sites');
+    if (boardSitesSelect) {
+      boardSitesSelect.addEventListener('change', () => {
+        this.config.boardSites = boardSitesSelect.value === 'one' ? 'one' : 'all';
+        this.saveConfig();
+        this.refreshMeterBoard?.();
+        this._repaintAllCanvases?.();
       });
     }
 
