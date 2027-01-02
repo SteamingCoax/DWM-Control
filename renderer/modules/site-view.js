@@ -50,7 +50,16 @@
         const deviceKey = props[names.key];
         if (typeof deviceKey === 'string' && deviceKey) {
             const record = registry.get(deviceKey);
-            return isRemoteEntry(deviceKey, record) ? [deviceKey, record] : null;
+            if (isRemoteEntry(deviceKey, record)) return [deviceKey, record];
+            // In the schematic of a Site one of this computer's own Meters is named the way
+            // every other computer names it: this computer's key pin, then the Meter's key here.
+            const prefix = this._selfHost?.id ? `host:${this._selfHost.id}|` : null;
+            if (prefix && deviceKey.startsWith(prefix)) {
+                const ownKey = deviceKey.slice(prefix.length);
+                const own = registry.get(ownKey);
+                if (own && !own.remoteHost) return [ownKey, own];
+            }
+            return null;
         }
         const uid = props[names.uid];
         if (!uid) return null;
@@ -69,7 +78,11 @@
             if (!record.remoteHost) {
                 const uid  = record.apiUid || record.key;
                 const name = record.friendlyName || record.portPath || record.key;
-                own.push({ value: `uid:${uid}`, uid, key: null, name, label: name });
+                if (!this.sv?.siteId) { own.push({ value: `uid:${uid}`, uid, key: null, name, label: name }); continue; }
+                // The schematic of a Site names it as the other computers will. While this
+                // computer is not a Meter Host they could not reach it, so it is not offered.
+                const shared = this._selfHost?.id ? `host:${this._selfHost.id}|${key}` : null;
+                if (shared && isDeviceKey(shared)) own.push({ value: `key:${shared}`, uid: null, key: shared, name, label: name });
             } else if (isRemoteEntry(key, record) && isDeviceKey(key)) {
                 const name = record.friendlyName || 'DWM V2';
                 const host = this._pairedHostName?.(record.remoteHost) || 'another Meter Host';
@@ -147,6 +160,9 @@
             saveTimer:      null,
             powerTimer:     null,
             isDirty:        false,
+            siteId:         null,        // the Site whose schematic this drawing is, or null
+            siteRev:        null,        // 'rev:at' of the version it was last in step with
+            siteSent:       null,        // what was last sent to or taken from the Site, as text
             currentWsId:   null,
             currentWsName: 'Untitled',
             undoStack:      [],
@@ -169,6 +185,8 @@
         // Nothing is selected yet, so this fills the pane with Workspace Settings; it is
         // otherwise only rendered on selection changes and would start out empty.
         this._svRenderProperties();
+        // A drawing that was a Site's when the app closed: what the Site has now.
+        if (this.sv.siteId) this._svSiteChanged(this.sv.siteId);
     };
 
     // ─── Sidebar palette ─────────────────────────────────────────────────────
@@ -602,6 +620,11 @@
         if (deleteBtn)     deleteBtn.addEventListener('click',     () => this._svDeleteSelected());
         if (saveFileBtn)   saveFileBtn.addEventListener('click',   () => this._svSaveToFile());
         if (workspacesBtn) workspacesBtn.addEventListener('click', () => this._svOpenWorkspaceBrowser());
+        document.getElementById('sv-site-btn')?.addEventListener('click', () => this._svSiteChoose());
+        document.getElementById('sv-ws-sites')?.addEventListener('click', (e) => {
+            const id = e.target?.closest?.('[data-sv-site]')?.getAttribute('data-sv-site');
+            if (id) this._svSiteOpen(id);
+        });
         if (undoBtn)       undoBtn.addEventListener('click',       () => this._svUndo());
         if (redoBtn)       redoBtn.addEventListener('click',       () => this._svRedo());
         if (lockBtn)       lockBtn.addEventListener('click',       () => this._svSetLocked(!this.sv.isLocked));
@@ -2401,6 +2424,7 @@
             viewport:    { ...this.sv.viewport },
             currentWsId:   this.sv.currentWsId   || null,
             currentWsName: this.sv.currentWsName  || null,
+            siteId:        this.sv.siteId         || null,
         };
         try {
             localStorage.setItem('dwm-siteview-schematic', JSON.stringify(data));
@@ -2408,6 +2432,7 @@
         } catch (e) {
             console.warn('Site view save failed:', e);
         }
+        this._svSiteSend();
     };
 
     DWMControl.prototype._svMarkDirty = function () {
@@ -2447,9 +2472,237 @@
 
             if (data.currentWsId)   this.sv.currentWsId   = data.currentWsId;
             if (data.currentWsName) this.sv.currentWsName = data.currentWsName;
+            if (typeof data.siteId === 'string' && /^[0-9A-F-]{36}$/.test(data.siteId)) this.sv.siteId = data.siteId;
         } catch (e) {
             console.warn('Site view load failed:', e);
         }
+    };
+
+    // ─── The schematic of a Site ──────────────────────────────────────────────
+    //
+    // A drawing can be kept in a Site (docs/adr/0007): it is then that Site's schematic,
+    // the same one on every computer the Site is shared with, and whoever changed it
+    // last is who is followed. It is sent and taken through the main process, which
+    // checks every part (lib/core/site-schematics.js); the viewport stays this window's.
+    // In it every Meter is named by key, this computer's own too (see _svBoundMeter).
+    // Host window only: a browser has no pairedHosts calls.
+
+    const SITE_LABEL_MAX = 64;
+    const siteText = (value) => (typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, ' ').slice(0, SITE_LABEL_MAX) : null);
+
+    DWMControl.prototype._svSiteAvailable = function () {
+        return typeof window.electronAPI?.pairedHostsSetSiteSchematic === 'function';
+    };
+
+    DWMControl.prototype._svSiteName = function (id = this.sv.siteId) {
+        const site = (this._sites || []).find(entry => entry.id === id);
+        return site ? site.name : null;
+    };
+
+    // The drawing is no longer a Site's: what is on screen stays, as this computer's own.
+    DWMControl.prototype._svSiteForget = function () {
+        this.sv.siteId = null;
+        this.sv.siteRev = null;
+        this.sv.siteSent = null;
+    };
+
+    // The drawing as it is kept in a Site. A Meter of this computer picked before the
+    // drawing was a Site's is renamed by key; one that cannot be named so is unbound.
+    // Answers { nodes, connections, unbound }, and changes the drawing's own nodes to match.
+    DWMControl.prototype._svSiteForm = function () {
+        const self = this._selfHost?.id || null;
+        let unbound = 0;
+        const nodes = [];
+        for (const node of this.sv.nodes.values()) {
+            const props = node.props && typeof node.props === 'object' ? node.props : (node.props = {});
+            for (const slot of METER_SLOTS) {
+                const names = meterProps(slot);
+                if (!props[names.uid]) continue;
+                const found = props[names.key] ? null : this._svBoundMeter(props, slot, BY_UID_OR_KEY);
+                const shared = found && self ? `host:${self}|${found[0]}` : null;
+                props[names.uid] = null;
+                if (shared && isDeviceKey(shared)) { props[names.key] = shared; } else { props[names.key] = null; props[names.name] = null; unbound += 1; }
+            }
+            const kept = {};
+            for (const [name, value] of Object.entries(props)) {
+                if (value === undefined || (typeof value === 'number' && !Number.isFinite(value))) kept[name] = null;
+                else kept[name] = name.toLowerCase().endsWith('devicename') ? siteText(value) : value;
+            }
+            const out = { id: node.id, type: node.type, x: Number(node.x) || 0, y: Number(node.y) || 0, props: kept };
+            if (node.label != null) out.label = siteText(String(node.label));
+            if (typeof node.flipped === 'boolean') out.flipped = node.flipped;
+            nodes.push(out);
+        }
+        const connections = [...this.sv.connections.values()]
+            .filter(c => this.sv.nodes.has(c.fromNodeId) && this.sv.nodes.has(c.toNodeId))
+            .map(c => ({ id: c.id, fromNodeId: c.fromNodeId, fromPortId: c.fromPortId, toNodeId: c.toNodeId, toPortId: c.toPortId }));
+        return { nodes, connections, unbound };
+    };
+
+    DWMControl.prototype._svSiteSay = function (text) {
+        const el = document.getElementById('sv-save-status');
+        if (el) { el.className = 'sv-save-status'; el.textContent = text; }
+    };
+
+    // Hands the drawing to its Site, if it has one and something in it changed.
+    DWMControl.prototype._svSiteSend = function () {
+        const siteId = this.sv.siteId;
+        if (!siteId || !this._svSiteAvailable()) return Promise.resolve(null);
+        const { nodes, connections } = this._svSiteForm();
+        const text = JSON.stringify([nodes, connections]);
+        if (text === this.sv.siteSent) return Promise.resolve(null);
+        return window.electronAPI.pairedHostsSetSiteSchematic(siteId, nodes, connections).then(res => {
+            if (this.sv.siteId !== siteId) return res;
+            if (res?.success && res.schematic) {
+                this.sv.siteSent = text;
+                this.sv.siteRev = `${res.schematic.rev}:${res.schematic.at}`;
+                this._svSetSaveStatus('saved');
+            } else if (res?.code === 'NO_SITE') {
+                this._svSiteForget();
+                this._svUpdateWsNameDisplay();
+                this._svSiteSay('That site is gone. The drawing is kept here only.');
+            } else {
+                this._svSiteSay(`Not saved to the site: ${res?.error || 'that did not work.'}`);
+            }
+            return res;
+        }).catch(err => { this._svSiteSay('Not saved to the site.'); console.error('Site schematic save failed:', err); return null; });
+    };
+
+    // Draws a schematic the main process gave: { site, rev, at, nodes, connections }.
+    // It was checked there; a part this window cannot draw is left out here.
+    DWMControl.prototype._svSiteApply = function (schematic) {
+        this.sv.nodes.clear();
+        this.sv.connections.clear();
+        this.sv.selectedNodeId = null;
+        this.sv.selectedConnId = null;
+        this.sv.selectedNodeIds.clear();
+        this.sv.undoStack = [];
+        this.sv.redoStack = [];
+        const known = (Array.isArray(schematic.nodes) ? schematic.nodes : []).filter(node => node && window.SiteViewComponents.COMPONENT_TYPES[node.type] && node.props && typeof node.props === 'object');
+        this._svAddSavedNodes(known);
+        for (const conn of Array.isArray(schematic.connections) ? schematic.connections : []) {
+            if (conn?.id && this.sv.nodes.has(conn.fromNodeId) && this.sv.nodes.has(conn.toNodeId)) this.sv.connections.set(conn.id, conn);
+        }
+        this.sv.siteRev = `${schematic.rev}:${schematic.at}`;
+        const form = this._svSiteForm();
+        this.sv.siteSent = JSON.stringify([form.nodes, form.connections]);
+        this.sv.isDirty = false;
+        if (this.sv.saveTimer) clearTimeout(this.sv.saveTimer);
+        this._svRender();
+        this._svRenderProperties();
+        this._svUpdateWsNameDisplay();
+        this._svUpdateUndoRedoBtns();
+        this._svSaveSchematic();
+    };
+
+    // The Site's schematic changed somewhere else (site null: any of them may have), or
+    // this window has just been told which Sites there are.
+    DWMControl.prototype._svSiteChanged = function (site) {
+        const siteId = this.sv?.siteId;
+        if (!siteId || !this._svSiteAvailable() || (site && site !== siteId)) return Promise.resolve();
+        return window.electronAPI.pairedHostsSiteSchematic(siteId).then(res => {
+            if (this.sv.siteId !== siteId) return;
+            if (!res?.success) {
+                if (res?.code !== 'NO_SITE') return;
+                this._svSiteForget();
+                this._svUpdateWsNameDisplay();
+                this._svSiteSay('That site is gone. The drawing is kept here only.');
+                return;
+            }
+            const schematic = res.schematic;
+            if (!schematic || `${schematic.rev}:${schematic.at}` === this.sv.siteRev) return;
+            // Not under the user's hands: what is being changed here is sent in a moment, and is then the later one.
+            if (this.sv.isDirty || this.sv.dragNodeId || this.sv.connectingFrom) return;
+            this._svSiteApply(schematic);
+            this._svSiteSay('Updated from the site');
+        }).catch(err => console.error('Site schematic read failed:', err));
+    };
+
+    // The Sites this window knows changed (renderer/modules/paired-hosts.js).
+    DWMControl.prototype._svSitesChanged = function () {
+        if (!this.sv) return;
+        this._svUpdateWsNameDisplay();
+        this._svSiteRenderList();
+        if (this.sv.siteId) this._svSiteChanged(this.sv.siteId);
+    };
+
+    // Opens the schematic of a Site in place of what is drawn.
+    DWMControl.prototype._svSiteOpen = function (siteId) {
+        if (!this._svSiteAvailable() || !this._svSiteName(siteId)) return;
+        const open = () => window.electronAPI.pairedHostsSiteSchematic(siteId).then(res => {
+            if (!res?.success) { this._svSiteSay(res?.error || 'That site could not be opened.'); return; }
+            this.sv.siteId = siteId;
+            this.sv.currentWsId = null;
+            this.sv.currentWsName = this._svSiteName(siteId) || 'Untitled';
+            this._svSiteApply(res.schematic || { rev: 0, at: 0, nodes: [], connections: [] });
+            if (!res.schematic) this.sv.siteRev = null;
+            this._svFitView();
+            this._svCloseWorkspaceBrowser();
+        }).catch(err => console.error('Site schematic open failed:', err));
+        if (this.sv.isDirty && !this.sv.siteId) this._svWsConfirm('Unsaved changes will be lost. Open the site schematic anyway?', open);
+        else open();
+    };
+
+    // The Sites, each with its schematic to open, at the top of the workspace browser.
+    DWMControl.prototype._svSiteRenderList = function () {
+        const el = document.getElementById('sv-ws-sites');
+        if (!el) return;
+        const sites = this._svSiteAvailable() ? (this._sites || []) : [];
+        el.hidden = sites.length === 0;
+        el.innerHTML = sites.length ? `<span class="sv-ws-sites-label">Site schematics</span>` + sites.map(site => {
+            const current = site.id === this.sv.siteId;
+            return `<button type="button" class="sv-ws-card-btn${current ? ' sv-ws-card-btn--open' : ''}" data-sv-site="${_esc(site.id)}"${current ? ' aria-current="true"' : ''}>${_esc(site.name)}${current ? ' (open)' : ''}</button>`;
+        }).join('') : '';
+    };
+
+    // The toolbar's "Keep in a site…": which Site this drawing is the schematic of, or none.
+    DWMControl.prototype._svSiteChoose = function () {
+        if (!this._svSiteAvailable() || typeof this._boardAsk !== 'function') return;
+        const sites = this._sites || [];
+        if (!sites.length) {
+            window.alert('There is no site yet.\n\nOn the Control tab, open the ⋯ menu of a Meter Host (or of This computer, once network access is on) and choose "Move to a site…".');
+            return;
+        }
+        const current = this.sv.siteId || '';
+        this._boardAsk({
+            title: 'Keep this schematic in a site', ok: 'Keep',
+            about: 'Every computer the site is shared with then shows this drawing and can change it. It replaces the schematic that site has now. A meter of this computer can be in it only while this computer is a Meter Host (network access on).',
+            choice: {
+                label: 'Site', value: current || sites[0].id,
+                options: sites.map(site => ({ value: site.id, text: site.name })).concat(current ? [{ value: '', text: 'No site: keep this copy on this computer only' }] : []),
+            },
+            submit: async ({ choice }) => {
+                if (!choice) {
+                    this._svSiteForget();
+                    this.sv.currentWsName = 'Untitled';
+                    this._svUpdateWsNameDisplay();
+                    this._svSaveSchematic();
+                    return null;
+                }
+                if (choice === current) return null;
+                const name = this._svSiteName(choice);
+                if (!name) return 'That site is no longer there.';
+                const before = { siteId: this.sv.siteId, siteRev: this.sv.siteRev, siteSent: this.sv.siteSent };
+                this.sv.siteId = choice;
+                this.sv.siteRev = null;
+                this.sv.siteSent = null;
+                const { unbound } = this._svSiteForm();
+                const res = await this._svSiteSend();
+                if (!res?.success) {
+                    Object.assign(this.sv, before);
+                    return res?.error || 'The drawing could not be kept in the site.';
+                }
+                this.sv.currentWsId = null;
+                this.sv.currentWsName = name;
+                this.sv.isDirty = false;
+                this._svRender();
+                this._svRenderProperties();
+                this._svUpdateWsNameDisplay();
+                this._svSaveSchematic();
+                if (unbound) this._svSiteSay(`${unbound} ${unbound === 1 ? 'meter of this computer was' : 'meters of this computer were'} unlinked: turn network access on to share them.`);
+                return null;
+            },
+        });
     };
 
     // ─── Save status indicator ────────────────────────────────────────────────
@@ -2485,6 +2738,14 @@
     // ─── Save / Load to file ──────────────────────────────────────────────────
 
     DWMControl.prototype._svSaveToFile = function () {
+        // The schematic of a Site is saved to the Site, not as a workspace of this computer.
+        if (this.sv.siteId) {
+            if (this.sv.saveTimer) clearTimeout(this.sv.saveTimer);
+            this._svSaveSchematic();
+            this.sv.isDirty = false;
+            this._svUpdateWsNameDisplay();
+            return;
+        }
         const schematic = {
             version:     1,
             nodes:       [...this.sv.nodes.values()],
@@ -2548,9 +2809,15 @@
     DWMControl.prototype._svUpdateWsNameDisplay = function () {
         const el = document.getElementById('sv-current-ws-name');
         if (!el) return;
-        const name = this.sv.currentWsName || 'Untitled';
+        const site = this.sv.siteId ? this._svSiteName() : null;
+        const name = site ? `${site} · site schematic` : (this.sv.currentWsName || 'Untitled');
         el.textContent = this.sv.isDirty ? name + ' *' : name;
-        el.title = name;
+        el.title = site ? `The schematic of the site ${site}: shared with every Meter Host in it` : name;
+        const keep = document.getElementById('sv-site-btn');
+        if (keep) {
+            keep.hidden = !this._svSiteAvailable();
+            keep.textContent = site ? 'In a site ✓' : 'Keep in a site…';
+        }
     };
 
     // ─── Thumbnail generation ─────────────────────────────────────────────────
@@ -2621,6 +2888,7 @@
             }
             this._svRenderWorkspaceBrowserCards(workspaces);
         }).catch(err => console.error('Failed to list workspaces:', err));
+        this._svSiteRenderList();
     };
 
     DWMControl.prototype._svRenderWorkspaceBrowserCards = function (workspaces) {
@@ -2708,6 +2976,7 @@
                         scale: Math.min(4, Math.max(0.2, data.viewport.scale)),
                     };
                 }
+                this._svSiteForget();
                 this.sv.currentWsId   = wsId;
                 this.sv.currentWsName = result.name || 'Untitled';
                 this.sv.isDirty       = false;
@@ -2860,6 +3129,7 @@
         this.sv.selectedConnId  = null;
         this.sv.selectedNodeIds.clear();
         this.sv.viewport    = { x: 0, y: 0, scale: 1.0 };
+        this._svSiteForget();
         this.sv.currentWsId   = null;
         this.sv.currentWsName = name;
         this.sv.isDirty       = false;

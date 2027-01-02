@@ -823,6 +823,91 @@ describe('the Control tab with only Sites of Meter Hosts that are not paired her
   });
 });
 
+describe('the schematic of a Site, on the Schematic tab', () => {
+  const SELF = 'S'.repeat(43);
+  const SITE = 'AAAAAAAA-0000-4000-8000-000000000001';
+  const meterNode = (props) => ({ id: 'node-1', type: 'dwm-meter', x: 10, y: 20, label: 'Fwd', props: { deviceUid: null, deviceKey: null, deviceName: null, measureType: 'forward', powerType: 'avg', ...props } });
+  let sent;
+  beforeEach(() => {
+    sent = [];
+    const api = globalThis.window.electronAPI;
+    api.pairedHostsSetSiteSchematic = async (site, nodes, connections) => { sent.push(JSON.parse(JSON.stringify({ site, nodes, connections }))); return main.answers.put || { success: true, schematic: { site, rev: sent.length, at: 5 } }; };
+    api.pairedHostsSiteSchematic = async () => main.answers.get || { success: true, schematic: null };
+    ctl.sv = { nodes: new Map(), connections: new Map(), selectedNodeIds: new Set(), undoStack: [], redoStack: [], siteId: SITE, siteRev: null, siteSent: null, isDirty: false, viewport: { x: 0, y: 0, scale: 1 } };
+    ctl._sites = [{ id: SITE, name: 'Hilltop', rev: 1, at: 1, hosts: [], others: [], items: [] }];
+    ctl._selfHost = { id: SELF, name: 'Shack-Mac' };
+    for (const name of ['_svRender', '_svRenderProperties', '_svUpdateUndoRedoBtns', '_svSetSaveStatus', '_svFitView', '_svCloseWorkspaceBrowser']) ctl[name] = () => {};
+  });
+
+  it('names a Meter of this computer by this computer\'s key pin, and finds it again', () => {
+    ctl.sv.nodes.set('node-1', meterNode({ deviceUid: ctl.meterRegistry.get(LOCAL).apiUid || LOCAL, deviceName: 'fwd' }));
+    const { nodes, unbound } = ctl._svSiteForm();
+    assert.equal(unbound, 0);
+    assert.equal(nodes[0].props.deviceUid, null);
+    assert.equal(nodes[0].props.deviceKey, `host:${SELF}|${LOCAL}`);
+    assert.equal(ctl._svBoundMeter(nodes[0].props)[0], LOCAL);
+    // Another key pin is another computer: never this computer's Meter, and a Remote record is never reached this way.
+    assert.equal(ctl._svBoundMeter({ deviceKey: `host:${OTHER}|${LOCAL}` }), null);
+    ctl.meterRegistry.set('port:x', { key: 'port:x', remoteHost: HOST, connectionState: 'connected', state: {} });
+    assert.equal(ctl._svBoundMeter({ deviceKey: `host:${SELF}|port:x` }), null);
+  });
+
+  it('unlinks a Meter of this computer while this computer is not a Meter Host, and offers none', () => {
+    ctl._selfHost = null;
+    ctl.sv.nodes.set('node-1', meterNode({ deviceUid: ctl.meterRegistry.get(LOCAL).apiUid || LOCAL, deviceName: 'fwd' }));
+    const { nodes, unbound } = ctl._svSiteForm();
+    assert.equal(unbound, 1);
+    assert.deepEqual([nodes[0].props.deviceUid, nodes[0].props.deviceKey, nodes[0].props.deviceName], [null, null, null]);
+    assert.deepEqual(ctl._svMeterChoices().filter((choice) => choice.uid), []);
+  });
+
+  it('sends the drawing only when something in it changed, and never the viewport', async () => {
+    ctl.sv.nodes.set('node-1', meterNode({}));
+    await ctl._svSiteSend();
+    ctl.sv.viewport = { x: 50, y: 50, scale: 2 };
+    await ctl._svSiteSend();
+    assert.equal(sent.length, 1);
+    assert.deepEqual(Object.keys(sent[0]).sort(), ['connections', 'nodes', 'site']);
+    assert.equal(ctl.sv.siteRev, '1:5');
+    ctl.sv.nodes.get('node-1').x = 40;
+    await ctl._svSiteSend();
+    assert.equal(sent.length, 2);
+  });
+
+  it('follows a change made elsewhere, but not under the user\'s hands, and leaves out what it cannot draw', async () => {
+    const schematic = { site: SITE, rev: 7, at: 9, nodes: [meterNode({ deviceKey: remoteKey() }), { id: 'node-2', type: 'warp-core', x: 0, y: 0, props: {} }], connections: [{ id: 'c1', fromNodeId: 'node-1', fromPortId: 'out', toNodeId: 'node-2', toPortId: 'in' }] };
+    main.answers.get = { success: true, schematic };
+    ctl.sv.isDirty = true;
+    await ctl._svSiteChanged(SITE);
+    assert.equal(ctl.sv.nodes.size, 0);
+    ctl.sv.isDirty = false;
+    await ctl._svSiteChanged('BBBBBBBB-0000-4000-8000-000000000002');
+    assert.equal(ctl.sv.nodes.size, 0, 'another Site\'s schematic is not this drawing');
+    await ctl._svSiteChanged(SITE);
+    assert.deepEqual([...ctl.sv.nodes.keys()], ['node-1']);
+    assert.equal(ctl.sv.connections.size, 0);
+    assert.equal(ctl.sv.siteRev, '7:9');
+    assert.equal(sent.length, 0, 'what was taken is not sent back');
+  });
+
+  it('keeps the drawing here only when its Site is gone', async () => {
+    ctl.sv.nodes.set('node-1', meterNode({}));
+    main.answers.get = { success: false, code: 'NO_SITE' };
+    await ctl._svSiteChanged(null);
+    assert.equal(ctl.sv.siteId, null);
+    assert.equal(ctl.sv.nodes.size, 1);
+    await ctl._svSiteSend();
+    assert.equal(sent.length, 0);
+  });
+
+  it('is not offered in a browser or phone', () => {
+    delete globalThis.window.electronAPI.pairedHostsSetSiteSchematic;
+    assert.equal(ctl._svSiteAvailable(), false);
+    const bridge = fs.readFileSync(path.join(root, 'lib/web/client/bridge.js'), 'utf8');
+    assert.doesNotMatch(bridge, /SiteSchematic/);
+  });
+});
+
 describe('comparisons kept in a Site', () => {
   const SELF = 'S'.repeat(43);
   const SITE = '99999999-1111-4111-8111-111111111111';

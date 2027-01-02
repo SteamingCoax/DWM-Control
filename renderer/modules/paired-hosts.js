@@ -181,6 +181,11 @@
             else this._pairedApplyHost(event.host);
             return;
         }
+        // The schematic of a Site changed elsewhere (site null: one or more went with their Sites).
+        if (event.type === 'schematic') {
+            this._svSiteChanged?.(typeof event.site === 'string' ? event.site : null);
+            return;
+        }
         const id = event.host;
         if (!this.pairedHosts.has(id)) return;
         switch (event.type) {
@@ -244,6 +249,7 @@
         this._selfHost = res.self && typeof res.self.id === 'string' ? res.self : null;
         this._siteItemsApply();
         if (before !== JSON.stringify([this._sites, this._selfHost])) this._hostDrawBoard();
+        this._svSitesChanged?.(); // the Schematic tab: a drawing kept in one of them
     };
 
     // ─── The Control tab, grouped by Site and Meter Host ──────────────────────
