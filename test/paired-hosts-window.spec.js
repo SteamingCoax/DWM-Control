@@ -391,45 +391,17 @@ describe('Meters of another Meter Host in the window', () => {
   it('are not there at all in a browser or phone signed in to this computer', async () => {
     delete globalThis.window.electronAPI.pairedHostsSubscribe;
     assert.equal(await ctl.setupPairedHosts(), false);
-    assert.equal(ctl._renderPairedHosts(), '');
     const bridge = fs.readFileSync(path.join(root, 'lib/web/client/bridge.js'), 'utf8');
     assert.doesNotMatch(bridge, /pairedHost/i);
   });
 });
 
-describe('Settings › Network › Other Meter Hosts', () => {
-  let els;
-  const el = (id) => els[id];
-  beforeEach(async () => {
-    els = {};
-    for (const id of ['paired-hosts', 'paired-hosts-list', 'paired-host-code', 'paired-host-password', 'paired-host-add', 'paired-hosts-status', 'paired-host-password-help']) els[id] = makeElement(id);
-    document.getElementById = (id) => els[id] || null;
-    await ctl.setupPairedHosts();
-  });
-
-  it('is drawn with no inline script, and sends pairing to the dialog', () => {
-    const html = ctl._renderPairedHosts();
-    assert.match(html, /id="paired-host-open-add"[^>]*>Add a Meter Host</);
-    assert.doesNotMatch(html, /type="password"/, 'no password is typed in Settings any more');
-    assert.doesNotMatch(html, /<script|\son[a-z]+=/i);
-  });
-
-  it('lists each Meter Host with its state, and asks for a password only when one is needed', async () => {
-    main.saved = [{ id: HOST, name: '<b>Tower</b>', password: 'kept' }, { id: OTHER, name: 'Barn', password: 'none' }];
-    emit({ type: 'host', host: link(HOST, { name: '<b>Tower</b>' }) });
-    await sleep(5);
-    ctl.pairedHosts.set(HOST, link(HOST, { name: '<b>Tower</b>' }));
-    ctl.pairedHosts.set(OTHER, link(OTHER, { name: 'Barn', state: 'needs-password', error: 'Type this Meter Host\'s password to connect.' }));
-    await ctl._refreshPairedHosts();
-    const html = el('paired-hosts-list').innerHTML;
-    assert.doesNotMatch(html, /<b>/);
-    assert.match(html, /&lt;b&gt;Tower&lt;\/b&gt;/);
-    assert.match(html, /Connected · 0 meters/);
-    assert.match(html, /Type this Meter Host&#39;s password to connect\./);
-    assert.equal(html.match(/data-paired-password/g).length, 1);
-    main.saved = [];
-    await ctl._refreshPairedHosts();
-    assert.match(el('paired-hosts-list').innerHTML, /None yet/);
+describe('Settings › Network', () => {
+  it('no longer lists other Meter Hosts: they are on the Control tab', () => {
+    for (const file of ['renderer/modules/network.js', 'renderer/modules/paired-hosts.js']) {
+      const source = fs.readFileSync(path.join(root, file), 'utf8');
+      assert.doesNotMatch(source, /paired-hosts-list|_renderPairedHosts|data-paired-password/, file);
+    }
   });
 });
 
@@ -781,110 +753,158 @@ describe('the Control tab grouped by Site and Meter Host', () => {
     assert.deepEqual(shape(), ['- Tower (0 meters)']);
   });
 
-  it('draws names as text, and leaves out a Meter Host a Site names that is not paired here', async () => {
+  it('draws names as text, and only names a Meter Host a Site names that is not paired here', async () => {
+    const BARN = 'Q'.repeat(43);
     main.hosts = [{ ...link(HOST, { name: '<b>T</b>' }), meters: [], history: {} }];
-    main.sites = [site('<i>S</i>', HOST), { ...site('Elsewhere', 'Q'.repeat(43)), hosts: [{ k: 'Q'.repeat(43), p: 1, a: ['x'], n: '<u>Barn</u>' }] }];
+    main.sites = [site('<i>S</i>', HOST), { ...site('Elsewhere', BARN), hosts: [{ k: BARN, p: 1, a: ['x'], n: '<u>Barn</u>' }] }];
     await ctl.setupPairedHosts();
     const sections = ctl._boardSections();
-    // Neither that Meter Host nor a Site that has only it: nothing can be done with it here.
-    assert.deepEqual(sections.map((s) => s.title), ['<i>S</i>', '<b>T</b>', 'Not in a site', 'This computer']);
+    assert.deepEqual(sections.map((s) => s.title), ['<i>S</i>', '<b>T</b>', 'Elsewhere', 'Not paired on this computer: <u>Barn</u>', 'Not in a site', 'This computer']);
     const html = sections.map((s) => ctl._boardSectionHtml(s)).join('');
-    assert.doesNotMatch(html, /<b>|<i>/);
+    assert.doesNotMatch(html, /<b>|<i>|<u>/);
     assert.match(html, /&lt;i&gt;S&lt;\/i&gt;/);
+    // It came with the Site, from another device: no heading, no cards, and nothing that asks for its password.
+    const note = sections.find((s) => s.kind === 'note');
+    assert.equal(note.fix, undefined);
+    assert.doesNotMatch(ctl._boardSectionHtml(note), /role="heading"|board-section-fix|password/i);
+    assert.deepEqual(ctl._sectionMenu(note).map((item) => item.id), [`out:${BARN}`]);
+    assert.equal(ctl._boardSequence(sections, [`meter:host:${BARN}|port:a`]).filter((entry) => entry.token).length, 0);
+  });
+
+  it('takes a Meter Host that is not paired here out of its Site only after asking', async () => {
+    const BARN = 'Q'.repeat(43);
+    main.hosts = [{ ...link(HOST), meters: [], history: {} }];
+    main.sites = [{ ...site('Hilltop', HOST, BARN) }];
+    await ctl.setupPairedHosts();
+    let asked = '';
+    globalThis.window.confirm = (text) => { asked = text; return false; };
+    main.calls.length = 0;
+    await ctl._sectionDo('named:Hilltop-ID', `out:${BARN}`);
+    assert.match(asked, /out of the site Hilltop\?[\s\S]*for everyone the site is shared with/);
+    assert.deepEqual(main.calls, []);
+    globalThis.window.confirm = () => true;
+    await ctl._sectionDo('named:Hilltop-ID', 'out:someone-else');
+    await ctl._sectionDo('named:Hilltop-ID', 'password');
+    await ctl._sectionDo('named:Hilltop-ID', `out:${BARN}`);
+    assert.deepEqual(main.calls, [['set-site', BARN, null]]);
+  });
+
+  it('offers a Site\'s own two under it when its heading is not shown', async () => {
+    main.hosts = [{ ...link(HOST), meters: [], history: {} }];
+    main.self = { id: SELF, name: 'Shack-Mac' };
+    main.sites = [site('Hilltop', HOST, SELF, 'Q'.repeat(43))];
+    await ctl.setupPairedHosts();
+    const [tower, , note] = ctl._boardSections();
+    assert.match(ctl._boardSectionHtml(note), /The site Hilltop also names n, not paired on this computer/);
+    assert.equal(tower.title, 'Tower');
+    assert.deepEqual(ctl._sectionMenu(tower).map((item) => item.id), ['rename', 'site', 'forget', 'rename-site', 'remove-site']);
+    assert.match(ctl._sectionMenu(tower)[3].label, /Rename the site Hilltop/);
+    let asked = '';
+    globalThis.window.confirm = (text) => { asked = text; return true; };
+    main.calls.length = 0;
+    await ctl._sectionDo(tower.id, 'remove-site');
+    assert.match(asked, /Remove the site Hilltop\?[\s\S]*for everyone it is shared with/);
+    assert.deepEqual(main.calls, [['remove-site', 'Hilltop-ID']]);
   });
 });
 
 describe('the Control tab with only Sites of Meter Hosts that are not paired here', () => {
   const site = (name, ...pins) => ({ id: `${name}-ID`, name, rev: 1, at: 1, hosts: pins.map((k) => ({ k, p: 1, a: ['x'], n: 'Barn' })), others: [], items: [] });
 
-  it('is the board as it always was', async () => {
+  it('names the Site and the Meter Host, so that the Site can still be renamed or removed', async () => {
     main.hosts = [];
     main.self = null;
     main.sites = [site('Elsewhere', 'Q'.repeat(43))];
     await ctl.setupPairedHosts();
-    assert.equal(ctl._boardSections(), null);
+    const sections = ctl._boardSections();
+    assert.deepEqual(sections.map((s) => `${s.kind} ${s.title}`), ['site Elsewhere', 'note Not paired on this computer: Barn', 'site Not in a site', 'host This computer']);
+    assert.deepEqual(ctl._sectionMenu(sections[0]).map((item) => item.id), ['rename-site', 'remove-site']);
+    assert.deepEqual(ctl._sectionMenu(sections[1]).map((item) => item.id), [`out:${'Q'.repeat(43)}`]);
   });
 });
 
-describe('Settings › Network: placing a Meter Host in a Site', () => {
-  let list;
-  beforeEach(async () => {
-    list = makeElement('paired-hosts-list');
-    const status = makeElement('paired-hosts-status');
-    document.getElementById = (id) => ({ 'paired-hosts-list': list, 'paired-hosts-status': status, 'paired-hosts': list }[id] || null);
-    main.saved = [{ id: HOST, name: 'Tower', password: 'kept' }];
-    main.self = { id: 'S'.repeat(43), name: 'Shack-Mac' };
-    main.sites = [{ id: 'SITE-1', name: 'Hill<top>', rev: 1, at: 1, hosts: [{ k: HOST, p: 1, a: ['x'], n: 'Tower' }], others: [], items: [] }];
-    await ctl.setupPairedHosts();
-    await ctl._refreshPairedHosts();
-  });
-  const row = (id) => ({ getAttribute: () => id, querySelector: () => ({ value: 'Barn site' }) });
-
-  it('offers each Meter Host, and this computer, a Site', () => {
-    const html = list.innerHTML;
-    assert.match(html, /This computer/);
-    assert.match(html, /A Meter Host named Shack-Mac/);
-    assert.equal(html.match(/data-paired-site /g).length, 2);
-    assert.match(html, /<option value="SITE-1" selected>Hill&lt;top&gt;<\/option>/);
-    assert.match(html, /New site…/);
-    assert.match(html, /data-paired-site-rename maxlength="48" value="Hill&lt;top&gt;"/);
+describe('the schematic of a Site, on the Schematic tab', () => {
+  const SELF = 'S'.repeat(43);
+  const SITE = 'AAAAAAAA-0000-4000-8000-000000000001';
+  const meterNode = (props) => ({ id: 'node-1', type: 'dwm-meter', x: 10, y: 20, label: 'Fwd', props: { deviceUid: null, deviceKey: null, deviceName: null, measureType: 'forward', powerType: 'avg', ...props } });
+  let sent;
+  beforeEach(() => {
+    sent = [];
+    const api = globalThis.window.electronAPI;
+    api.pairedHostsSetSiteSchematic = async (site, nodes, connections) => { sent.push(JSON.parse(JSON.stringify({ site, nodes, connections }))); return main.answers.put || { success: true, schematic: { site, rev: sent.length, at: 5 } }; };
+    api.pairedHostsSiteSchematic = async () => main.answers.get || { success: true, schematic: null };
+    ctl.sv = { nodes: new Map(), connections: new Map(), selectedNodeIds: new Set(), undoStack: [], redoStack: [], siteId: SITE, siteRev: null, siteSent: null, isDirty: false, viewport: { x: 0, y: 0, scale: 1 } };
+    ctl._sites = [{ id: SITE, name: 'Hilltop', rev: 1, at: 1, hosts: [], others: [], items: [] }];
+    ctl._selfHost = { id: SELF, name: 'Shack-Mac' };
+    for (const name of ['_svRender', '_svRenderProperties', '_svUpdateUndoRedoBtns', '_svSetSaveStatus', '_svFitView', '_svCloseWorkspaceBrowser']) ctl[name] = () => {};
   });
 
-  it('follows a Site changed on a phone or another computer, without being asked', () => {
-    main.calls.length = 0;
-    emit({ type: 'sites', success: true, self: main.self, sites: [{ ...main.sites[0], name: 'Renamed elsewhere' }] });
-    assert.match(list.innerHTML, /value="Renamed elsewhere"/);
-    assert.deepEqual(main.calls, [], "it is told, it does not ask");
+  it('names a Meter of this computer by this computer\'s key pin, and finds it again', () => {
+    ctl.sv.nodes.set('node-1', meterNode({ deviceUid: ctl.meterRegistry.get(LOCAL).apiUid || LOCAL, deviceName: 'fwd' }));
+    const { nodes, unbound } = ctl._svSiteForm();
+    assert.equal(unbound, 0);
+    assert.equal(nodes[0].props.deviceUid, null);
+    assert.equal(nodes[0].props.deviceKey, `host:${SELF}|${LOCAL}`);
+    assert.equal(ctl._svBoundMeter(nodes[0].props)[0], LOCAL);
+    // Another key pin is another computer: never this computer's Meter, and a Remote record is never reached this way.
+    assert.equal(ctl._svBoundMeter({ deviceKey: `host:${OTHER}|${LOCAL}` }), null);
+    ctl.meterRegistry.set('port:x', { key: 'port:x', remoteHost: HOST, connectionState: 'connected', state: {} });
+    assert.equal(ctl._svBoundMeter({ deviceKey: `host:${SELF}|port:x` }), null);
   });
 
-  it('does not redraw, and so does not empty what is being typed, for news that changes nothing', () => {
-    list.innerHTML = 'typed';
-    emit({ type: 'sites', success: true, self: main.self, sites: JSON.parse(JSON.stringify(main.sites)) });
-    assert.equal(list.innerHTML, 'typed');
+  it('unlinks a Meter of this computer while this computer is not a Meter Host, and offers none', () => {
+    ctl._selfHost = null;
+    ctl.sv.nodes.set('node-1', meterNode({ deviceUid: ctl.meterRegistry.get(LOCAL).apiUid || LOCAL, deviceName: 'fwd' }));
+    const { nodes, unbound } = ctl._svSiteForm();
+    assert.equal(unbound, 1);
+    assert.deepEqual([nodes[0].props.deviceUid, nodes[0].props.deviceKey, nodes[0].props.deviceName], [null, null, null]);
+    assert.deepEqual(ctl._svMeterChoices().filter((choice) => choice.uid), []);
   });
 
-  it('removes a Site only after asking, and says it is removed for everyone', async () => {
-    assert.match(list.innerHTML, /data-paired-action="remove-site" aria-label="Remove the site Hill&lt;top&gt;"/);
-    const siteRow = { getAttribute: () => 'SITE-1', querySelector: () => null };
-    const button = { getAttribute: () => 'remove-site', closest: (sel) => (sel === '[data-paired-site-id]' ? siteRow : null) };
-    const click = { target: { closest: (sel) => (sel === '[data-paired-action]' ? button : null) } };
-    let asked = '';
-    window.confirm = (text) => { asked = text; return false; };
-    main.calls.length = 0;
-    await ctl._pairedListClick(click);
-    assert.match(asked, /Remove the site Hill<top>\?[\s\S]*for everyone it is shared with/);
-    assert.deepEqual(main.calls, []);
-    window.confirm = () => true;
-    await ctl._pairedListClick(click);
-    assert.deepEqual(main.calls, [['remove-site', 'SITE-1']]);
-    assert.doesNotMatch(list.innerHTML, /data-paired-site-id/);
+  it('sends the drawing only when something in it changed, and never the viewport', async () => {
+    ctl.sv.nodes.set('node-1', meterNode({}));
+    await ctl._svSiteSend();
+    ctl.sv.viewport = { x: 50, y: 50, scale: 2 };
+    await ctl._svSiteSend();
+    assert.equal(sent.length, 1);
+    assert.deepEqual(Object.keys(sent[0]).sort(), ['connections', 'nodes', 'site']);
+    assert.equal(ctl.sv.siteRev, '1:5');
+    ctl.sv.nodes.get('node-1').x = 40;
+    await ctl._svSiteSend();
+    assert.equal(sent.length, 2);
   });
 
-  it('lists a Meter Host a Site names that is not paired here, and never asks for its password', () => {
-    const BARN = 'Q'.repeat(43);
-    emit({ type: 'sites', success: true, self: main.self, sites: [{ ...main.sites[0], hosts: [...main.sites[0].hosts, { k: BARN, p: 8380, a: ['10.0.0.9', '<img>'], n: '<b>Barn</b>' }] }] });
-    const html = list.innerHTML;
-    const barn = html.slice(html.indexOf(`data-paired-host="${BARN}"`));
-    const row = barn.slice(0, barn.indexOf('</li>'));
-    assert.match(row, /Not paired on this computer/);
-    assert.match(row, /The site Hill&lt;top&gt; names this Meter Host \(10\.0\.0\.9, &lt;img&gt;\)/);
-    assert.match(row, /pairing code/);
-    assert.doesNotMatch(row, /type="password"|data-paired-password|data-paired-action="forget"/);
-    assert.match(row, /data-paired-site /, 'it can be taken out of the Site');
-    assert.doesNotMatch(html, /<b>Barn|<img>/);
+  it('follows a change made elsewhere, but not under the user\'s hands, and leaves out what it cannot draw', async () => {
+    const schematic = { site: SITE, rev: 7, at: 9, nodes: [meterNode({ deviceKey: remoteKey() }), { id: 'node-2', type: 'warp-core', x: 0, y: 0, props: {} }], connections: [{ id: 'c1', fromNodeId: 'node-1', fromPortId: 'out', toNodeId: 'node-2', toPortId: 'in' }] };
+    main.answers.get = { success: true, schematic };
+    ctl.sv.isDirty = true;
+    await ctl._svSiteChanged(SITE);
+    assert.equal(ctl.sv.nodes.size, 0);
+    ctl.sv.isDirty = false;
+    await ctl._svSiteChanged('BBBBBBBB-0000-4000-8000-000000000002');
+    assert.equal(ctl.sv.nodes.size, 0, 'another Site\'s schematic is not this drawing');
+    await ctl._svSiteChanged(SITE);
+    assert.deepEqual([...ctl.sv.nodes.keys()], ['node-1']);
+    assert.equal(ctl.sv.connections.size, 0);
+    assert.equal(ctl.sv.siteRev, '7:9');
+    assert.equal(sent.length, 0, 'what was taken is not sent back');
   });
 
-  it('sends the choice: an existing Site, none, or a new one by name', async () => {
-    const select = (value) => ({ target: { closest: (sel) => (sel === '[data-paired-site]' ? { value, closest: () => row(HOST) } : null) } });
-    ctl._pairedListChange(select('SITE-1'));
-    ctl._pairedListChange(select(''));
-    ctl._pairedListChange(select('+new'));
-    assert.equal(ctl._pairedNamingSiteFor, HOST);
-    assert.match(list.innerHTML, /data-paired-site-name/);
-    const button = { getAttribute: () => 'new-site', closest: (sel) => (sel === '[data-paired-host]' ? row(HOST) : null) };
-    await ctl._pairedListClick({ target: { closest: () => button } });
-    assert.deepEqual(main.calls, [['set-site', HOST, { id: 'SITE-1' }], ['set-site', HOST, null], ['set-site', HOST, { name: 'Barn site' }]]);
-    assert.equal(ctl._pairedNamingSiteFor, null);
+  it('keeps the drawing here only when its Site is gone', async () => {
+    ctl.sv.nodes.set('node-1', meterNode({}));
+    main.answers.get = { success: false, code: 'NO_SITE' };
+    await ctl._svSiteChanged(null);
+    assert.equal(ctl.sv.siteId, null);
+    assert.equal(ctl.sv.nodes.size, 1);
+    await ctl._svSiteSend();
+    assert.equal(sent.length, 0);
+  });
+
+  it('is not offered in a browser or phone', () => {
+    delete globalThis.window.electronAPI.pairedHostsSetSiteSchematic;
+    assert.equal(ctl._svSiteAvailable(), false);
+    const bridge = fs.readFileSync(path.join(root, 'lib/web/client/bridge.js'), 'utf8');
+    assert.doesNotMatch(bridge, /SiteSchematic/);
   });
 });
 
@@ -941,7 +961,7 @@ describe('comparisons kept in a Site', () => {
     const items = [item(ITEM, { k: HOST, m: 'port:a' }, { k: OTHER, m: 'port:z' })];
     emit({ type: 'sites', success: true, self: main.self, sites: [site(items, [HOST, OTHER])] });
     assert.deepEqual(ctl.config.swrCards, []);
-    assert.deepEqual(shape().filter((line) => /^[#-]/.test(line)), ['# Hilltop', '- Tower', '# Not in a site', '- This computer']);
+    assert.deepEqual(shape().filter((line) => /^[#-]/.test(line)), ['# Hilltop', '- Tower', '- Not paired on this computer: n', '# Not in a site', '- This computer']);
     main.sites = [site(items, [HOST, OTHER])];
     main.hosts.push({ ...link(OTHER, { name: 'Barn' }), meters: [], history: {} });
     await ctl._pairedSubscribe(); // what the window does when told of a Meter Host it does not know
