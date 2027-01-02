@@ -35,7 +35,8 @@ describe('desktop app', { skip: enabled ? false : 'set DWM_E2E_DESKTOP=1 (needs 
     problems = [];
     win.on('pageerror', (error) => problems.push(`page error: ${error.message}`));
     win.on('console', (message) => { if (message.type() === 'error') problems.push(`console error: ${message.text()}`); });
-    await win.waitForFunction(() => typeof window.electronAPI === 'object' && document.querySelector('#settings-button'));
+    // The gear is in the page before the app has started: wait for the app, which listens to it.
+    await win.waitForFunction(() => typeof window.electronAPI === 'object' && Boolean(window.dwm) && document.querySelector('#settings-button'));
   });
 
   after(async () => {
@@ -118,7 +119,8 @@ describe('desktop app', { skip: enabled ? false : 'set DWM_E2E_DESKTOP=1 (needs 
     const addresses = await win.locator('#network-addresses code').allInnerTexts();
     assert.ok(addresses.length >= 1);
     assert.ok(addresses.every((a) => a.startsWith('https://') && a.endsWith(`:${port}`)), addresses.join(', '));
-    const shown = await win.locator('#network-fingerprint').innerText();
+    // Under More, so it is read whether or not that is open.
+    const shown = await win.locator('#network-fingerprint').textContent();
     assert.match(shown, /^This computer's certificate, SHA-256 fingerprint: ([0-9A-F]{2}:){31}[0-9A-F]{2}$/);
     // The pairing code for the phone app is drawn beside it.
     await win.locator('#network-pairing-qr svg path').waitFor();

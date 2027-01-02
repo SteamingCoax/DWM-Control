@@ -164,6 +164,48 @@ describe('paired Meter Hosts', () => {
     assert.ok(!JSON.stringify(hosts.readCode(codeFor())).includes(sim.password));
   });
 
+  it('looks at an address without a code: the key and fingerprint it shows, and nothing sent or kept', async () => {
+    const hosts = make();
+    const sessions = sim.service.server.sessions.sessions.size;
+    const certificate = sim.service.getState().status.certificate;
+    const seen = await hosts.lookAtAddress(` https://127.0.0.1:${sim.port}/ `, 8380);
+    assert.deepEqual(seen, {
+      success: true, id: keyPin, fingerprint: certificate.fingerprint256, address: '127.0.0.1', port: sim.port,
+      code: `dwmcontrol://pair?v=1&k=${keyPin}&p=${sim.port}&a=127.0.0.1`, name: null, known: false,
+    });
+    assert.equal((await hosts.lookAtAddress('127.0.0.1', sim.port)).id, keyPin, 'the port may come apart from the address');
+    assert.deepEqual(hosts.list().hosts, [], 'nothing is remembered');
+    assert.equal(sim.service.server.sessions.sessions.size, sessions, 'and the Meter Host heard no request');
+    assert.equal((await make({ ownKeyPin: () => keyPin }).lookAtAddress('127.0.0.1', sim.port)).code, 'SELF');
+
+    // What it gives is an ordinary pairing code: pairing with it accepts that key alone.
+    const paired = await hosts.pair(seen.code, sim.password);
+    assert.equal(paired.success, true);
+    assert.equal(paired.host.id, keyPin);
+    assert.equal(paired.host.name, 'sim-host', 'named as the Meter Host names itself');
+    assert.equal((await hosts.lookAtAddress('127.0.0.1', sim.port)).known, true);
+    const other = 'B'.repeat(43);
+    assert.equal((await make().pair(seen.code.replace(keyPin, other), sim.password)).code, 'WRONG_KEY', 'a different key at that address gets no password');
+  });
+
+  it('refuses what is not an address, and says so when nothing answers there', async () => {
+    const hosts = make();
+    for (const bad of ['', '   ', 'two words', 'a b/c', 'x'.repeat(400), null, { toString: () => '127.0.0.1' }, '<b>']) {
+      assert.equal((await hosts.lookAtAddress(bad, sim.port)).code, 'BAD_ADDRESS', String(bad).slice(0, 20));
+    }
+    for (const bad of [0, 70000, 'abc', '', null, 1.5]) assert.equal((await hosts.lookAtAddress('127.0.0.1', bad)).code, 'BAD_ADDRESS', String(bad));
+    // A port nothing listens on, and a server that does not speak TLS.
+    const net = require('node:net');
+    const plain = net.createServer((socket) => { socket.on('error', () => {}); socket.resume(); socket.end('HTTP/1.1 200 OK\r\n\r\n'); });
+    await new Promise((resolve) => plain.listen(0, '127.0.0.1', resolve));
+    const closedPort = plain.address().port;
+    const answer = await hosts.lookAtAddress('127.0.0.1', closedPort);
+    await new Promise((resolve) => plain.close(resolve));
+    assert.equal(answer.code, 'UNREACHABLE');
+    assert.match(answer.error, /encryption on/);
+    assert.equal((await hosts.lookAtAddress('127.0.0.1', closedPort)).code, 'UNREACHABLE');
+  });
+
   it('does not pair this computer with itself', async () => {
     const hosts = make({ ownKeyPin: () => keyPin });
     assert.equal((await hosts.pair(codeFor(), sim.password)).code, 'SELF');
@@ -240,7 +282,7 @@ describe('paired Meter Hosts stay on this computer', () => {
   const channels = [...main.matchAll(/ipcMain\.handle\('(paired-hosts?-[a-z-]+)'/g)].map((m) => m[1]);
 
   it('are reachable from this window only: not from the core, a browser or a phone', () => {
-    assert.deepEqual(channels.sort(), ['paired-host-add', 'paired-host-forget', 'paired-host-fw-devices', 'paired-host-fw-download', 'paired-host-fw-upload', 'paired-host-raw-close', 'paired-host-raw-write', 'paired-host-read-code', 'paired-host-rename', 'paired-host-set-password', 'paired-host-set-site', 'paired-hosts-list', 'paired-hosts-remove-site', 'paired-hosts-remove-site-item', 'paired-hosts-rename-site', 'paired-hosts-set-site-item', 'paired-hosts-sites', 'paired-hosts-subscribe']);
+    assert.deepEqual(channels.sort(), ['paired-host-add', 'paired-host-forget', 'paired-host-fw-devices', 'paired-host-fw-download', 'paired-host-fw-upload', 'paired-host-look-at', 'paired-host-raw-close', 'paired-host-raw-write', 'paired-host-read-code', 'paired-host-rename', 'paired-host-set-password', 'paired-host-set-site', 'paired-hosts-list', 'paired-hosts-remove-site', 'paired-hosts-remove-site-item', 'paired-hosts-rename-site', 'paired-hosts-set-site-item', 'paired-hosts-sites', 'paired-hosts-subscribe']);
     for (const channel of channels) assert.equal(channel in CHANNELS, false, `${channel} is in the core`);
     for (const file of ['lib/web/client/bridge.js', 'lib/web/remote-app.js', 'lib/core/app-core.js', 'lib/web/headless.js']) {
       assert.doesNotMatch(read(file), /paired-?host/i, `${file} knows about paired Meter Hosts`);

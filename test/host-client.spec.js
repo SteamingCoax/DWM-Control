@@ -47,7 +47,13 @@ describe('the module stands alone', () => {
   it('turns the certificate authority check off in one place only, beside the key check', () => {
     const source = fs.readFileSync(path.join(MODULE_DIR, 'client.js'), 'utf8');
     assert.equal(source.match(/rejectUnauthorized/g).length, 1);
-    assert.equal(source.match(/tls\.connect|tlsConnect\(/g).length, 2, 'one default and one call, both in connectPinned');
+    assert.equal(source.match(/tlsConnect\(/g).length, 1, 'one place opens a connection: handshake()');
+    assert.equal(source.match(/\bhandshake\(/g).length, 3, 'its definition, connectPinned() and lookAt(), and nothing else');
+    // lookAt() hands out no connection: only connectPinned()'s is ever given to a request.
+    const lookAt = source.slice(source.indexOf('function lookAt('), source.indexOf('// Step 3:'));
+    assert.match(lookAt, /socket\.destroy\(\);/);
+    assert.doesNotMatch(lookAt, /return socket|requestOn|\.write\(|\.end\(/);
+    assert.equal(source.match(/\blookAt\b(?=\()/g).length, 1, 'nothing in the client calls lookAt()');
     assert.doesNotMatch(source, /require\('node:https'\)|NODE_TLS_REJECT_UNAUTHORIZED/);
   });
 });

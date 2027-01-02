@@ -26,70 +26,80 @@
   P._networkPermissionList = function() { return NETWORK_PERMISSIONS; };
 
   P._renderSettingsNetwork = function() {
+    // The longer explanation of each switch is its tooltip, and is read out with it.
     const perms = NETWORK_PERMISSIONS.map(([key, label, help]) => `
-                        <div class="sv-props-field">
-                            <label class="sv-props-label" for="network-perm-${key}"><input type="checkbox" id="network-perm-${key}" data-network-perm="${key}" aria-describedby="network-perm-${key}-help"> ${label}</label>
-                            <p class="settings-help" id="network-perm-${key}-help">${help}</p>
-                        </div>`).join('');
+                            <div class="settings-switch" title="${help}">
+                                <label class="sv-props-label" for="network-perm-${key}"><input type="checkbox" id="network-perm-${key}" data-network-perm="${key}" aria-describedby="network-perm-${key}-help"> ${label}</label>
+                                <p class="sr-only" id="network-perm-${key}-help">${help}</p>
+                            </div>`).join('');
 
     return `<div id="network-host" class="network-host">
-                    <div class="sv-props-section">
-                        <div class="sv-props-title">Network access</div>
+                    <div class="settings-group">
+                        <div class="settings-group-title">Share this computer's meters</div>
                         <div class="sv-props-field">
-                            <label class="sv-props-label" for="network-enabled"><input type="checkbox" id="network-enabled" aria-describedby="network-enabled-help"> Let other devices on this network open DWM Control in a browser</label>
-                            <p class="settings-help" id="network-enabled-help">Off by default. Needs a password.</p>
+                            <label class="sv-props-label" for="network-enabled"><input type="checkbox" id="network-enabled" aria-describedby="network-status"> Let phones, browsers and other computers on this network connect</label>
                         </div>
                         <p class="settings-help network-status" id="network-status" role="status" aria-live="polite"></p>
                         <ul class="network-addresses" id="network-addresses" aria-label="Addresses to open in a browser"></ul>
-                        <div class="sv-props-field">
-                            <label class="sv-props-label" for="network-password">Password</label>
-                            <div class="network-inline">
-                                <input type="password" id="network-password" class="sv-props-input" autocomplete="new-password" maxlength="256" aria-describedby="network-password-help">
-                                <button type="button" class="btn btn-secondary btn-small" id="network-password-save">Set password</button>
+                        <div class="settings-row">
+                            <div class="sv-props-field settings-row-grow">
+                                <label class="sv-props-label" for="network-password">Password</label>
+                                <div class="network-inline">
+                                    <input type="password" id="network-password" class="sv-props-input" autocomplete="new-password" maxlength="256" aria-describedby="network-password-help">
+                                    <button type="button" class="btn btn-secondary btn-small" id="network-password-save">Set password</button>
+                                </div>
                             </div>
-                            <p class="settings-help" id="network-password-help">At least 8 characters. Changing it signs every browser out.</p>
-                        </div>
-                        <div class="sv-props-field">
-                            <label class="sv-props-label" for="network-encrypt"><input type="checkbox" id="network-encrypt" aria-describedby="network-encrypt-help network-fingerprint"> Encrypt connections (HTTPS)</label>
-                            <p class="settings-help" id="network-encrypt-help">On by default. This computer makes its own certificate, so a browser asks once whether to trust it. Check that the browser shows the fingerprint below before you continue.</p>
-                            <p class="settings-help network-fingerprint" id="network-fingerprint"></p>
-                        </div>
-                        <div class="sv-props-field network-pairing" id="network-pairing" hidden>
-                            <p class="sv-props-label" id="network-pairing-title">Pair the iPhone or iPad app</p>
-                            <div class="network-pairing-qr" id="network-pairing-qr" role="img" aria-label="Pairing code for the phone app"></div>
-                            <p class="settings-help" id="network-pairing-help">In the DWM Control app on the phone, choose to pair with a computer and point the camera at this code. It holds this computer's addresses and the fingerprint of its key, never the password. The app asks for the password once.</p>
-                            <label class="sv-props-label" for="network-pairing-code">Pairing code for another computer</label>
-                            <div class="network-inline">
-                                <input type="text" id="network-pairing-code" class="sv-props-input" readonly spellcheck="false" aria-describedby="network-pairing-code-help">
-                                <button type="button" class="btn btn-secondary btn-small" id="network-pairing-copy">Copy pairing code</button>
+                            <div class="sv-props-field settings-row-port">
+                                <label class="sv-props-label" for="network-port">Port</label>
+                                <input type="number" id="network-port" class="sv-props-input" min="1024" max="65535" step="1" aria-describedby="network-port-help">
                             </div>
-                            <p class="settings-help" id="network-pairing-code-help" role="status" aria-live="polite">The same code as text. On the other computer, choose Add a Meter Host on the Control tab and paste it.</p>
                         </div>
-                        <div class="sv-props-field">
-                            <label class="sv-props-label" for="network-port">Port</label>
-                            <input type="number" id="network-port" class="sv-props-input" min="1024" max="65535" step="1" aria-describedby="network-port-help">
-                            <p class="settings-help" id="network-port-help">The number after the colon in the address. 8380 unless something else uses it.</p>
-                        </div>
-                    </div>
-                    <div class="sv-props-section">
-                        <div class="sv-props-title">Remote control</div>
-                        <p class="settings-help" id="network-permissions-help">A browser can always watch the readings. Choose what else it may do. Changes apply at once.</p>
-                        <div class="sv-props-field">
-                            <label class="sv-props-label" for="network-allow-all"><input type="checkbox" id="network-allow-all" aria-describedby="network-permissions-help"> Allow everything</label>
-                        </div>${perms}
-                    </div>
-                    <div class="sv-props-section">
-                        <div class="sv-props-title">Connected browsers</div>
-                        <p class="settings-help" id="network-sessions">None.</p>
-                        <div class="sv-props-field sv-props-field--action">
+                        <details class="settings-more" id="network-more">
+                            <summary>More</summary>
+                            <p class="settings-help" id="network-password-help">The password has at least 8 characters. Changing it signs every browser out.</p>
+                            <p class="settings-help" id="network-port-help">The port is the number after the colon in the address: 8380 unless something else uses it.</p>
+                            <div class="sv-props-field">
+                                <label class="sv-props-label" for="network-encrypt"><input type="checkbox" id="network-encrypt" aria-describedby="network-encrypt-help network-fingerprint"> Encrypt connections (HTTPS)</label>
+                                <p class="settings-help" id="network-encrypt-help">On by default. This computer makes its own certificate, so a browser asks once whether to trust it: check that it shows this fingerprint.</p>
+                                <p class="settings-help network-fingerprint" id="network-fingerprint"></p>
+                            </div>
+                        </details>
+                        <div class="settings-row settings-row-center">
+                            <p class="settings-help settings-row-grow" id="network-sessions-line">Connected browsers: <span id="network-sessions">None.</span></p>
                             <button type="button" class="btn btn-secondary btn-small" id="network-sign-out-all">Sign out all browsers</button>
+                        </div>
+                    </div>
+                    <div class="settings-group network-pairing" id="network-pairing" hidden>
+                        <div class="settings-group-title" id="network-pairing-title">Pair a phone or another computer</div>
+                        <div class="settings-row" id="network-pairing-row">
+                            <button type="button" class="network-pairing-enlarge" id="network-pairing-enlarge" aria-expanded="false" aria-label="Make the pairing code larger" title="Click to make it larger">
+                                <span class="network-pairing-qr" id="network-pairing-qr" role="img" aria-label="Pairing code for the phone app"></span>
+                            </button>
+                            <div class="settings-row-grow">
+                                <p class="settings-help" id="network-pairing-help">Scan this with the phone app, or copy the code for another computer. It never holds the password.</p>
+                                <div class="network-inline">
+                                    <input type="text" id="network-pairing-code" class="sv-props-input" readonly spellcheck="false" aria-label="Pairing code" aria-describedby="network-pairing-code-help">
+                                    <button type="button" class="btn btn-secondary btn-small" id="network-pairing-copy">Copy pairing code</button>
+                                </div>
+                                <p class="settings-help" id="network-pairing-code-help" role="status" aria-live="polite"></p>
+                                <button type="button" class="btn btn-text btn-small settings-link" id="network-show-fingerprint">Show certificate fingerprint</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="settings-group">
+                        <div class="settings-group-title">What a remote device may do</div>
+                        <p class="settings-help" id="network-permissions-help">It can always watch the readings. Changes apply at once.</p>
+                        <div class="settings-switches">
+                            <div class="settings-switch">
+                                <label class="sv-props-label" for="network-allow-all"><input type="checkbox" id="network-allow-all" aria-describedby="network-permissions-help"> Allow everything</label>
+                            </div>${perms}
                         </div>
                     </div>
                     ${typeof this._renderPairedHosts === 'function' ? this._renderPairedHosts() : ''}
                 </div>
                 <div id="network-remote" class="network-remote" hidden>
-                    <div class="sv-props-section">
-                        <div class="sv-props-title">Remote connection</div>
+                    <div class="settings-group">
+                        <div class="settings-group-title">Remote connection</div>
                         <p class="settings-help" id="network-remote-summary"></p>
                         <p class="settings-help">Network settings are changed on the host computer.</p>
                         <div class="sv-props-field sv-props-field--action">
@@ -97,6 +107,29 @@
                         </div>
                     </div>
                 </div>`;
+  };
+
+  // A click on the pairing code makes it large enough to scan from across a desk, and
+  // another click makes it small again.
+  P._networkToggleQr = function() {
+    const button = document.getElementById('network-pairing-enlarge');
+    const row = document.getElementById('network-pairing-row');
+    if (!button) return false;
+    const large = button.getAttribute('aria-expanded') !== 'true';
+    button.setAttribute('aria-expanded', large ? 'true' : 'false');
+    button.setAttribute('aria-label', large ? 'Make the pairing code smaller' : 'Make the pairing code larger');
+    button.setAttribute('title', large ? 'Click to make it smaller' : 'Click to make it larger');
+    row?.classList?.toggle('settings-row--qr-large', large);
+    return large;
+  };
+
+  // The fingerprint is under More: open that and bring it into view.
+  P._networkShowFingerprint = function() {
+    const more = document.getElementById('network-more');
+    const fingerprint = document.getElementById('network-fingerprint');
+    if (more) more.open = true;
+    try { fingerprint?.scrollIntoView?.({ block: 'center' }); } catch (_) { /* not on screen */ }
+    return Boolean(more && fingerprint);
   };
 
   // One line describing the server for the owner.
@@ -209,6 +242,9 @@
     if (fingerprint) {
       fingerprint.textContent = this._networkEncryptionText(state);
       fingerprint.classList.toggle('network-status--error', config.encrypt === false);
+      // A warning that connections are not encrypted is not left folded away.
+      const more = $('network-more');
+      if (more && config.encrypt === false) more.open = true;
     }
 
     const pairing = $('network-pairing');
@@ -317,7 +353,7 @@
       try { field.focus(); field.select(); copied = document.execCommand('copy') === true; } catch (_) { copied = false; }
     }
     const said = copied
-      ? 'Copied. On the other computer, choose Add a Meter Host on the Control tab and paste it.'
+      ? 'Copied. On the other computer, choose Add a Meter Host and paste it.'
       : 'Could not copy it. The code is selected: copy it from the box.';
     if (help) help.textContent = said;
     if (copied && typeof this.announce === 'function') this.announce('Pairing code copied');
@@ -330,6 +366,8 @@
     this._bindPairedHosts?.();
 
     $('network-pairing-copy')?.addEventListener('click', () => this._networkCopyPairingCode());
+    $('network-show-fingerprint')?.addEventListener('click', () => this._networkShowFingerprint());
+    $('network-pairing-enlarge')?.addEventListener('click', () => this._networkToggleQr());
     $('network-pairing-code')?.addEventListener('focus', (event) => { try { event.target.select(); } catch (_) { /* nothing to select */ } });
 
     $('network-enabled')?.addEventListener('change', (event) => {

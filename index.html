@@ -38,7 +38,11 @@
                         <span class="update-text">Check Updates</span>
                     </button>
                 </div>
-                <button id="settings-button" class="update-btn settings-btn" aria-label="Settings" title="Settings (Ctrl+,)">⚙</button>
+                <button type="button" id="settings-button" class="nav-settings" aria-label="Settings" aria-expanded="false" aria-controls="app-settings-dialog" title="Settings (Ctrl+,)">
+                    <svg class="nav-settings-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 0 0-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 0 0-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 0 0-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 0 0-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 0 0 1.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><circle cx="12" cy="12" r="3"/></svg>
+                    <svg class="nav-settings-close" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                    <span class="nav-settings-dot" id="settings-update-dot" hidden></span>
+                </button>
             </div>
         </nav>
 
@@ -403,18 +407,18 @@
         </aside>
     </div>
 
-    <!-- App Settings dialog (panels rendered by renderer/modules/settings.js) -->
-    <dialog id="app-settings-dialog" class="app-settings-dialog" aria-labelledby="app-settings-title">
-        <div class="app-settings-header">
+    <!-- Settings: a page over the main area, not a pop-up (panels rendered by renderer/modules/settings.js).
+         It keeps the id it had as a dialog. -->
+    <section id="app-settings-dialog" class="app-settings-page" aria-labelledby="app-settings-title" hidden>
+        <div class="app-settings-side">
             <h2 id="app-settings-title">Settings</h2>
-            <button id="app-settings-close" class="btn btn-text btn-small" aria-label="Close settings">✕</button>
-        </div>
-        <div class="settings-tabs" role="tablist" aria-label="Settings sections">
-            <button class="settings-tab active" role="tab" id="settings-tab-general" data-settings-tab="general" aria-controls="settings-panel-general" aria-selected="true" tabindex="0">General</button>
-            <button class="settings-tab" role="tab" id="settings-tab-control" data-settings-tab="control" aria-controls="settings-panel-control" aria-selected="false" tabindex="-1">Control</button>
-            <button class="settings-tab" role="tab" id="settings-tab-accessibility" data-settings-tab="accessibility" aria-controls="settings-panel-accessibility" aria-selected="false" tabindex="-1">Accessibility</button>
-            <button class="settings-tab" role="tab" id="settings-tab-updates" data-settings-tab="updates" aria-controls="settings-panel-updates" aria-selected="false" tabindex="-1">Updates</button>
-            <button class="settings-tab" role="tab" id="settings-tab-network" data-settings-tab="network" aria-controls="settings-panel-network" aria-selected="false" tabindex="-1">Network</button>
+            <div class="settings-tabs" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
+                <button type="button" class="settings-tab active" role="tab" id="settings-tab-general" data-settings-tab="general" aria-controls="settings-panel-general" aria-selected="true" tabindex="0">General</button>
+                <button type="button" class="settings-tab" role="tab" id="settings-tab-control" data-settings-tab="control" aria-controls="settings-panel-control" aria-selected="false" tabindex="-1">Meters and board</button>
+                <button type="button" class="settings-tab" role="tab" id="settings-tab-accessibility" data-settings-tab="accessibility" aria-controls="settings-panel-accessibility" aria-selected="false" tabindex="-1">Accessibility</button>
+                <button type="button" class="settings-tab" role="tab" id="settings-tab-updates" data-settings-tab="updates" aria-controls="settings-panel-updates" aria-selected="false" tabindex="-1">Updates</button>
+                <button type="button" class="settings-tab" role="tab" id="settings-tab-network" data-settings-tab="network" aria-controls="settings-panel-network" aria-selected="false" tabindex="-1">Network</button>
+            </div>
         </div>
         <div class="app-settings-body">
             <section id="settings-panel-general" class="settings-panel active" role="tabpanel" aria-labelledby="settings-tab-general"></section>
@@ -423,7 +427,7 @@
             <section id="settings-panel-updates" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-updates" hidden></section>
             <section id="settings-panel-network" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-network" hidden></section>
         </div>
-    </dialog>
+    </section>
 
     <!-- Add a Meter Host (renderer/modules/paired-hosts.js; this computer's own window only) -->
     <dialog id="add-host-dialog" class="app-settings-dialog add-host-dialog" aria-labelledby="add-host-title">
@@ -439,6 +443,30 @@
                 <p class="settings-help" id="add-host-where">On that computer: Settings › Network, turn network access on, then copy its pairing code and paste it here.</p>
                 <div class="add-host-actions">
                     <button type="button" class="btn btn-primary" id="add-host-use-code">Use this code</button>
+                </div>
+                <p class="add-host-or" aria-hidden="true"><span>or</span></p>
+                <p class="settings-help" id="add-host-address-help">No pairing code? Type the address the other computer shows in Settings › Network. You check that the right computer answered before any password is sent.</p>
+                <div class="add-host-address-row">
+                    <div class="add-host-address-field">
+                        <label class="sv-props-label" for="add-host-address">Address</label>
+                        <input type="text" id="add-host-address" class="sv-props-input" autocomplete="off" spellcheck="false" maxlength="300" placeholder="192.168.1.20" aria-describedby="add-host-address-help add-host-status">
+                    </div>
+                    <div class="add-host-port-field">
+                        <label class="sv-props-label" for="add-host-port">Port</label>
+                        <input type="number" id="add-host-port" class="sv-props-input" min="1" max="65535" step="1" value="8380">
+                    </div>
+                </div>
+                <div class="add-host-actions">
+                    <button type="button" class="btn btn-secondary" id="add-host-find">Connect by address</button>
+                </div>
+            </div>
+            <div id="add-host-step-check" hidden>
+                <p class="settings-help" id="add-host-check-about"></p>
+                <p class="add-host-fingerprint" id="add-host-fingerprint"></p>
+                <p class="settings-help" id="add-host-check-how">On that computer, open Settings › Network and find "Your certificate, SHA-256 fingerprint". Go on only if every character is the same. If they differ, something else answered at that address.</p>
+                <div class="add-host-actions">
+                    <button type="button" class="btn btn-secondary" id="add-host-no-match">They do not match</button>
+                    <button type="button" class="btn btn-primary" id="add-host-match" aria-describedby="add-host-fingerprint add-host-check-how">They match</button>
                 </div>
             </div>
             <div id="add-host-step-password" hidden>

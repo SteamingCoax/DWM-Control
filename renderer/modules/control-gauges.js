@@ -77,6 +77,36 @@
         }
     };
 
+    // How wide a gauge on the board may be drawn. A gauge's height follows its width, so
+    // a cap on the width is what lets rows of cards fit the window: two rows where the
+    // board has one or two columns, three where it has three, as a rule of thumb. Worked
+    // out once per repaint (_repaintAllCanvases clears it). Elsewhere, the full width.
+    DWMControl.prototype._gaugeFitWidth = function(canvas, cssW) {
+        if (!canvas || typeof canvas.closest !== 'function' || !canvas.closest('.meter-board')) return cssW;
+        if (!(this._gaugeCapW > 0) && this._boardFit && this._boardFit.gaugeW > 0) {
+            // Auto-Fit worked out how large a gauge may be (_fitBoard in control.js).
+            this._gaugeCapW = Math.max(200, this._boardFit.gaugeW);
+        }
+        if (!(this._gaugeCapW > 0)) {
+            const main = document.querySelector('.meter-page-main');
+            const board = document.getElementById('meter-board');
+            const mainH = main ? main.clientHeight : 0;
+            if (!(mainH > 0) || !board) return cssW;
+            let columns = 1;
+            try {
+                const tracks = getComputedStyle(board).gridTemplateColumns;
+                if (tracks && tracks !== 'none') columns = tracks.split(' ').filter(Boolean).length || 1;
+            } catch (_) { columns = 1; }
+            const rows = Math.min(3, Math.max(2, columns));
+            // Above the cards: the bar and a heading or two. Around a gauge: the card's
+            // header, toolbar and selects.
+            const perCard = (mainH - 96) / rows - 16;
+            const gaugeH = perCard - 118;
+            this._gaugeCapW = Math.max(200, Math.round(gaugeH * 420 / 324));
+        }
+        return Math.min(cssW, this._gaugeCapW);
+    };
+
     DWMControl.prototype._getCachedCanvasSize = function(canvas, fallbackHeight, minHeight = 140) {
         if (!canvas) return null;
 
@@ -203,24 +233,27 @@
         const sizeProbe = this._getCachedCanvasSize(canvas, 300, 140);
         if (!sizeProbe) return;
         const cssW = sizeProbe.cssW;
-        const sc   = Math.max(0.5, cssW / 420);
+        // The gauge is drawn to fitW, centred in the canvas: on the board that is capped
+        // so that rows of cards fit the window (_gaugeFitWidth).
+        const fitW = this._gaugeFitWidth(canvas, cssW);
+        const sc   = Math.max(0.5, fitW / 420);
 
         // Target readout typography close to pre-compact sizing.
         const refStr = (this.formatPowerWithClip && Number.isFinite(scaleMax))
             ? this.formatPowerWithClip(scaleMax, scaleMax) : '';
         const refLen = Math.max(refStr.length, 6);
-        const valFSMaxWTarget = Math.floor((cssW - 20) / refLen * 1.1);
+        const valFSMaxWTarget = Math.floor((fitW - 20) / refLen * 1.1);
         const metricFSTarget = Math.max(11, Math.round(34 * sc));
         const valFSTarget = Math.max(Math.round(14 * sc), Math.min(Math.round(64 * sc), valFSMaxWTarget));
         const digPadY = Math.max(5, Math.round(7 * sc));
         const digGapY = Math.max(3, Math.round(4 * sc));
 
         const TRACK_W  = Math.max(6,  Math.round(14  * sc));
-        const PAD_SIDE = Math.round(cssW * 0.200);   // keeps tick labels clear; ≈ 84 px at 420 px
+        const PAD_SIDE = Math.round(fitW * 0.200);   // keeps tick labels clear; ≈ 84 px at 420 px
         const PAD_TOP  = Math.max(14, Math.round(52  * sc));
         const DIG_H    = Math.max(24, metricFSTarget + valFSTarget + digPadY * 2 + digGapY);
 
-        const radius = Math.max(20, Math.floor((cssW - PAD_SIDE * 2) / 2));
+        const radius = Math.max(20, Math.floor((fitW - PAD_SIDE * 2) / 2));
         const cx     = cssW / 2;
         const cy     = PAD_TOP + TRACK_W / 2 + radius;
         const fallbackCssH = cy + 14 + DIG_H + BOT_PAD;
@@ -419,7 +452,9 @@
         const sizeProbe = this._getCachedCanvasSize(canvas, 220, 140);
         if (!sizeProbe) return;
         const cssW = sizeProbe.cssW;
-        const fallbackCssH = Math.max(190, Math.floor(cssW * 0.62));
+        const fitW = this._gaugeFitWidth(canvas, cssW);
+        const fallbackCssH = Math.max(fitW < cssW ? 140 : 190, Math.floor(fitW * 0.62));
+        canvas.dataset.cssHeight = String(fallbackCssH);
         // Keep numeric mode canvas compact to its intended content height.
         canvas.dataset.cssHeight = String(Math.max(140, Math.round(fallbackCssH)));
         const size = this._getCachedCanvasSize(canvas, fallbackCssH, 140);
@@ -449,14 +484,14 @@
         ctx.lineWidth = 1;
         ctx.strokeRect(0.5, 0.5, cssW - 1, cssH - 1);
 
-        const sc = Math.max(0.5, cssW / 420);
+        const sc = Math.max(0.5, fitW / 420);
         ctx.fillStyle = pal.zoneColor(pct);
         ctx.font = `bold ${Math.max(11, Math.round(36 * sc))}px sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'top';
         ctx.fillText(metricLabel, cssW / 2, Math.round(12 * sc));
 
-        const valueFS = Math.max(Math.round(29 * sc), Math.min(Math.round(109 * sc), Math.floor((cssW - 18) / Math.max(valStr.length, 1) * 1.6)));
+        const valueFS = Math.max(Math.round(29 * sc), Math.min(Math.round(109 * sc), Math.floor((fitW - 18) / Math.max(valStr.length, 1) * 1.6)));
         ctx.fillStyle = pal.readout;
         ctx.font = `bold ${valueFS}px monospace`;
         ctx.textBaseline = 'middle';
@@ -483,17 +518,19 @@
         const sizeProbe = this._getCachedCanvasSize(canvas, 300, 140);
         if (!sizeProbe) return;
         const cssW = sizeProbe.cssW;
-        const sc   = Math.max(0.5, cssW / 420);
+        const fitW = this._gaugeFitWidth(canvas, cssW);
+        const sc   = Math.max(0.5, fitW / 420);
 
         const TRACK_W  = Math.max(6,  Math.round(14  * sc));
-        const PAD_SIDE = Math.round(cssW * 0.265);   // wider than power gauge for SWR tick labels; ≈ 111 px at 420 px
+        const PAD_SIDE = Math.round(fitW * 0.265);   // wider than power gauge for SWR tick labels; ≈ 111 px at 420 px
         const PAD_TOP  = Math.max(14, Math.round(52  * sc));
         const DIG_H    = Math.max(26, Math.round(72  * sc));
 
-        const radius = Math.max(20, Math.floor((cssW - PAD_SIDE * 2) / 2));
+        const radius = Math.max(20, Math.floor((fitW - PAD_SIDE * 2) / 2));
         const cx     = cssW / 2;
         const cy     = PAD_TOP + TRACK_W / 2 + radius;
         const fallbackCssH = cy + 14 + DIG_H + BOT_PAD;
+        canvas.dataset.cssHeight = String(Math.max(140, Math.round(fallbackCssH)));
         const size = this._getCachedCanvasSize(canvas, fallbackCssH, 140);
         if (!size) return;
         const cssH   = size.cssH;

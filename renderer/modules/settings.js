@@ -1,6 +1,7 @@
-// App-wide Settings dialog: General (theme, demo mode), Control (polling/board/cards), Accessibility, Updates,
+// App-wide Settings, a page shown over the main area: General (theme, demo mode), Control (polling/board/cards), Accessibility, Updates,
 // Network (browser access; panel in renderer/modules/network.js).
-// The dialog shell and tab strip live in index.html; the panel bodies are rendered here.
+// The page shell and section list live in index.html; the panel bodies are rendered here.
+// The element keeps the id app-settings-dialog from when it was a pop-up.
 (function() {
   'use strict';
   const P = DWMControl.prototype;
@@ -24,18 +25,30 @@
       this._bindSettingsPanel(key);
     }
 
-    document.getElementById('settings-button')?.addEventListener('click', () => this.openSettings());
-    document.getElementById('app-settings-close')?.addEventListener('click', () => this.closeSettings());
+    // The gear opens the page, and closes it again.
+    document.getElementById('settings-button')?.addEventListener('click', () => {
+      if (this._settingsIsOpen()) this.closeSettings(); else this.openSettings();
+    });
 
-    const dialog = document.getElementById('app-settings-dialog');
-    if (dialog) {
-      // Escape fires `cancel`; route it through closeSettings so focus is restored.
-      dialog.addEventListener('cancel', (event) => {
-        event?.preventDefault?.();
+    const page = document.getElementById('app-settings-dialog');
+    if (page) {
+      page.addEventListener('keydown', (event) => {
+        if (event?.key !== 'Escape' || event.defaultPrevented) return;
+        // A field that is being typed in, or an open list, may want Escape for itself.
+        event.preventDefault?.();
         this.closeSettings();
       });
-      dialog.addEventListener('close', () => this._settingsRestoreFocus());
     }
+    // Escape closes it wherever the focus is, unless a dialog (Add a Meter Host) is on top.
+    document.addEventListener?.('keydown', (event) => {
+      if (event?.key !== 'Escape' || event.defaultPrevented || !this._settingsIsOpen()) return;
+      if (document.querySelector('dialog[open]')) return;
+      this.closeSettings();
+    });
+    // Choosing one of the app's tabs leaves Settings.
+    document.querySelector('.tab-navigation')?.addEventListener('click', (event) => {
+      if (event?.target?.closest?.('.tab-button')) this.closeSettings();
+    });
 
     const tabList = document.querySelector('.settings-tabs');
     if (tabList) {
@@ -86,7 +99,9 @@
 
     let next;
     switch (event.key) {
+      case 'ArrowDown':
       case 'ArrowRight': next = tabs[(index + 1) % tabs.length]; break;
+      case 'ArrowUp':
       case 'ArrowLeft': next = tabs[(index - 1 + tabs.length) % tabs.length]; break;
       case 'Home': next = tabs[0]; break;
       case 'End': next = tabs[tabs.length - 1]; break;
@@ -97,29 +112,55 @@
     if (activated) activated.focus();
   };
 
+  P._settingsIsOpen = function() {
+    const page = document.getElementById('app-settings-dialog');
+    return Boolean(page && page.hidden === false);
+  };
+
+  // While Settings is shown the page under it takes no clicks or keys.
+  P._settingsSetBehind = function(inert) {
+    const main = document.querySelector('.main-content');
+    if (!main) return;
+    try { main.inert = inert; } catch (_) { /* not supported: the page covers it anyway */ }
+  };
+
   P.openSettings = function(tabKey) {
-    const dialog = document.getElementById('app-settings-dialog');
-    if (!dialog) return;
+    const page = document.getElementById('app-settings-dialog');
+    if (!page) return;
     const key = SETTINGS_TABS.includes(tabKey) ? tabKey
       : (SETTINGS_TABS.includes(this._settingsLastTab) ? this._settingsLastTab : 'general');
     const tab = this.activateSettingsTab(key);
 
-    if (!dialog.open) {
+    if (page.hidden !== false) {
       this._settingsReturnFocus = document.activeElement || null;
-      if (typeof dialog.showModal === 'function') dialog.showModal();
-      else dialog.setAttribute('open', '');
+      // It starts under the title bar, whatever height that has.
+      const bar = document.querySelector('.tab-navigation');
+      const top = bar && typeof bar.getBoundingClientRect === 'function' ? Math.round(bar.getBoundingClientRect().bottom) : 0;
+      if (page.style) page.style.top = `${Math.max(0, top || 0)}px`;
+      page.hidden = false;
+      page.removeAttribute('hidden');
+      this._settingsSetBehind(true);
+      document.getElementById('settings-button')?.setAttribute('aria-expanded', 'true');
+      // The title bar shows Settings as the place you are, and none of the app's tabs.
+      document.querySelector('.tab-navigation')?.classList?.add('settings-open');
+      this._settingsNameGear();
       this._refreshSettingsUpdates();
     }
     if (tab) tab.focus();
   };
 
   P.closeSettings = function() {
-    const dialog = document.getElementById('app-settings-dialog');
-    if (dialog && dialog.open) {
-      if (typeof dialog.close === 'function') dialog.close();
-      else dialog.removeAttribute('open');
+    const page = document.getElementById('app-settings-dialog');
+    const wasOpen = Boolean(page && page.hidden === false);
+    if (page) {
+      page.hidden = true;
+      page.setAttribute('hidden', '');
     }
-    this._settingsRestoreFocus();
+    this._settingsSetBehind(false);
+    document.getElementById('settings-button')?.setAttribute('aria-expanded', 'false');
+    document.querySelector('.tab-navigation')?.classList?.remove('settings-open');
+    this._settingsNameGear();
+    if (wasOpen) this._settingsRestoreFocus();
   };
 
   P._settingsRestoreFocus = function() {
@@ -145,8 +186,8 @@
 
   P._renderSettingsGeneral = function() {
     const theme = THEMES.some(([v]) => v === this.config?.theme) ? this.config.theme : 'carbon';
-    return `<div class="sv-props-section">
-                        <div class="sv-props-title">Appearance</div>
+    return `<div class="settings-group">
+                        <div class="settings-group-title">Appearance</div>
                         <div class="sv-props-field">
                             <label class="sv-props-label" for="theme-select">Theme</label>
                             <select id="theme-select" class="sv-props-select">
@@ -154,11 +195,11 @@
                             </select>
                         </div>
                     </div>
-                    <div class="sv-props-section">
-                        <div class="sv-props-title">Demo</div>
+                    <div class="settings-group">
+                        <div class="settings-group-title">Demo meters</div>
                         <div class="sv-props-field">
                             <label class="sv-props-label" for="general-demo-mode"><input type="checkbox" id="general-demo-mode" aria-describedby="general-demo-mode-help"${this.config?.demoMode === true ? ' checked' : ''}> Demo mode (two simulated meters)</label>
-                            <p class="settings-help" id="general-demo-mode-help">Shows a steady meter and a voice-like meter without hardware. Off by default.</p>
+                            <p class="settings-help" id="general-demo-mode-help">A steady meter and a voice-like meter, without hardware.</p>
                         </div>
                     </div>`;
   };
@@ -169,8 +210,8 @@
     const smoothingPct = this._getGlobalGaugeSmoothing();
     const debugLoggingEnabled = this.config?.globalDebugLoggingEnabled === true;
     const autoStart = this.config?.globalAutoStartPolling !== false;
-    return `<div class="sv-props-section">
-                        <div class="sv-props-title">Meters</div>
+    return `<div class="settings-group">
+                        <div class="settings-group-title">Readings</div>
                         <div class="sv-props-field">
                             <label class="sv-props-label" for="global-timing-ms">Refresh Rate (ms)</label>
                             <input type="number" id="global-timing-ms" class="sv-props-input"
@@ -184,35 +225,44 @@
                         <div class="sv-props-field">
                             <label class="sv-props-label" for="global-auto-start-polling"><input type="checkbox" id="global-auto-start-polling"${autoStart ? ' checked' : ''}> Start polling automatically when a meter connects</label>
                         </div>
+                    </div>
+                    <div class="settings-group">
+                        <div class="settings-group-title">Board</div>
                         <div class="sv-props-field">
                             <label class="sv-props-label" for="global-board-layout">Board Layout</label>
                             <select id="global-board-layout" class="sv-props-select">
                                 ${BOARD_LAYOUTS.map(([v, t]) => option(v, t, boardLayout)).join('')}
                             </select>
                         </div>
-                        <div class="sv-props-field">
-                            <label class="sv-props-label" for="global-debug-logging"><input type="checkbox" id="global-debug-logging"${debugLoggingEnabled ? ' checked' : ''}> Serial debug logging</label>
-                        </div>
                     </div>
-                    <div class="sv-props-section">
-                        <div class="sv-props-title">Cards</div>
+                    <div class="settings-group">
+                        <div class="settings-group-title">Comparison cards</div>
                         <div class="sv-props-field sv-props-field--action">
                             <button type="button" class="btn btn-secondary btn-small" id="add-swr-card-btn">Add SWR / Return Loss Card</button>
                             <button type="button" class="btn btn-secondary btn-small" id="add-gain-card-btn">Add Gain Card</button>
+                        </div>
+                    </div>
+                    <div class="settings-group">
+                        <div class="settings-group-title">Troubleshooting</div>
+                        <div class="sv-props-field">
+                            <label class="sv-props-label" for="global-debug-logging"><input type="checkbox" id="global-debug-logging"${debugLoggingEnabled ? ' checked' : ''}> Serial debug logging</label>
                         </div>
                     </div>`;
   };
 
   P._renderSettingsUpdates = function() {
-    return `<div class="sv-props-section">
-                        <div class="sv-props-title">Updates</div>
-                        <p class="settings-version">Version <span id="settings-app-version">…</span></p>
+    return `<div class="settings-group">
+                        <div class="settings-group-title">This version</div>
+                        <div class="settings-row settings-row-center">
+                            <p class="settings-version settings-row-grow">Version <span id="settings-app-version">…</span></p>
+                            <button type="button" class="btn btn-secondary btn-small" id="settings-check-updates">Check for updates now</button>
+                        </div>
+                    </div>
+                    <div class="settings-group">
+                        <div class="settings-group-title">Beta updates</div>
                         <div class="sv-props-field">
                             <label class="sv-props-label" for="update-channel-beta"><input type="checkbox" id="update-channel-beta" aria-describedby="update-channel-beta-help"> Accept beta (pre-release) updates</label>
-                            <p class="settings-help" id="update-channel-beta-help">Beta builds arrive before the stable release. Leave this off unless you are testing.</p>
-                        </div>
-                        <div class="sv-props-field sv-props-field--action">
-                            <button type="button" class="btn btn-secondary btn-small" id="settings-check-updates">Check for updates now</button>
+                            <p class="settings-help" id="update-channel-beta-help">Beta builds arrive before the stable release.</p>
                         </div>
                     </div>`;
   };
@@ -315,7 +365,48 @@
     document.getElementById('settings-check-updates')?.addEventListener('click', () => {
       document.getElementById('update-button')?.click();
     });
+    this._settingsFollowUpdateButton();
     return this._refreshSettingsUpdates();
+  };
+
+  // The updater keeps its state on #update-button, which is no longer shown in the title
+  // bar. The button in Settings › Updates says and does the same, and the gear carries a
+  // dot while an update is waiting to be downloaded or installed.
+  P._settingsShowUpdateState = function() {
+    const source = document.getElementById('update-button');
+    if (!source) return null;
+    const text = String(source.querySelector?.('.update-text')?.textContent || '').trim();
+    const idle = !text || text === 'Check Updates';
+    const has = (name) => Boolean(source.classList?.contains?.(name));
+    const waiting = has('available') || has('ready-to-install');
+    const button = document.getElementById('settings-check-updates');
+    if (button) {
+      button.textContent = idle ? 'Check for updates now' : text;
+      button.disabled = source.disabled === true;
+    }
+    const dot = document.getElementById('settings-update-dot');
+    if (dot) dot.hidden = !waiting;
+    this._settingsUpdateWaiting = waiting;
+    this._settingsNameGear();
+    return { text: idle ? '' : text, waiting };
+  };
+
+  // The gear opens Settings and, drawn as a cross while Settings is shown, closes it.
+  P._settingsNameGear = function() {
+    const gear = document.getElementById('settings-button');
+    if (!gear) return;
+    const name = this._settingsIsOpen() ? 'Close Settings'
+      : (this._settingsUpdateWaiting ? 'Settings, an update is available' : 'Settings');
+    gear.setAttribute('aria-label', name);
+    gear.setAttribute('title', this._settingsIsOpen() ? 'Close Settings (Esc)' : 'Settings (Ctrl+,)');
+  };
+
+  P._settingsFollowUpdateButton = function() {
+    const source = document.getElementById('update-button');
+    this._settingsShowUpdateState();
+    if (!source || this._settingsUpdateObserver || typeof MutationObserver !== 'function') return;
+    this._settingsUpdateObserver = new MutationObserver(() => this._settingsShowUpdateState());
+    this._settingsUpdateObserver.observe(source, { attributes: true, childList: true, subtree: true, characterData: true });
   };
 
   // Version label + beta checkbox. Betas are opt-in: the box is unchecked unless the

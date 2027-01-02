@@ -1165,10 +1165,10 @@
 
 .meter-live-section {
     border-top: 1px solid var(--border-color);
-  padding: 16px 0;
+  padding: 10px 0;
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 10px;
     background: var(--readings-bar-bg, rgba(0,0,0,0.08));
   flex: 1 1 auto;
 }
@@ -1342,7 +1342,8 @@
 .meter-gauge-radial-pair {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 12px;
+    padding: 0 16px; /* the selects and gauges line up with the toolbar above them */
 }
 
 /* ── Layout variants driven by data-layout on .meter-gauges-view ── */
@@ -1396,10 +1397,37 @@
     gap: 4px;
 }
 
+/* The two choices of a gauge sit in its top corners, over the drawing, so they take no
+   height from it: which power on the left, gauge or number on the right. */
+.meter-gauge-radial-panel {
+    position: relative;
+}
+
 .meter-gauge-panel-controls {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  right: 4px;
+  z-index: 1;
   display: flex;
+  justify-content: space-between;
   gap: 6px;
-  flex-wrap: wrap;
+  pointer-events: none;
+}
+
+.meter-gauge-panel-controls select {
+  pointer-events: auto;
+  flex: 0 0 auto;
+  background: transparent;
+  border-color: transparent;
+  font-size: 12px;
+  padding: 2px 4px;
+}
+
+.meter-gauge-panel-controls select:hover,
+.meter-gauge-panel-controls select:focus-visible {
+  border-color: var(--border-medium, rgba(128, 128, 128, 0.5));
+  background: var(--bg-hover, rgba(128, 128, 128, 0.15));
 }
 
 .gauge-metric-select {
@@ -1777,11 +1805,54 @@
     display: flex;
     justify-content: flex-end;
     padding: 8px 16px 0;
-    margin-bottom: -4px;
+    margin-bottom: -8px;
+}
+
+.meter-board-bar .btn {
+    min-height: 28px;
+    height: 28px;
+    padding: 2px 10px;
+    font-size: 12px;
 }
 
 .meter-board-bar[hidden] {
     display: none;
+}
+
+/* A small dialog over the window (Add a Meter Host) */
+.app-settings-dialog {
+    background: var(--card-bg, #1a1a1a);
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    padding: 0;
+    max-height: 85vh;
+    overflow: hidden;
+    color: var(--text-primary);
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+}
+
+.app-settings-dialog[open] {
+    display: flex;
+    flex-direction: column;
+}
+
+.app-settings-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.55);
+}
+
+.app-settings-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 20px 12px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.app-settings-header h2 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text-primary);
 }
 
 /* Add a Meter Host dialog (index.html #add-host-dialog) */
@@ -1815,6 +1886,50 @@
     justify-content: flex-end;
     gap: 8px;
     margin-top: 12px;
+}
+
+.add-host-or {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 14px 0 6px;
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+}
+
+.add-host-or::before,
+.add-host-or::after {
+    content: "";
+    flex: 1;
+    border-top: 1px solid var(--border-color);
+}
+
+.add-host-address-row {
+    display: flex;
+    gap: 12px;
+}
+
+.add-host-address-field {
+    flex: 1;
+    min-width: 0;
+}
+
+.add-host-port-field {
+    width: 96px;
+}
+
+.add-host-fingerprint {
+    margin: 4px 0;
+    padding: 10px 12px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.8125rem;
+    line-height: 1.7;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    color: var(--text-primary);
+    user-select: text;
 }
 
 .add-host-status {
@@ -1877,7 +1992,7 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 18px 20px;
+    padding: 10px 16px;
     flex-wrap: wrap;
 }
 
@@ -2013,6 +2128,8 @@
     padding: 3px 10px;
     font-size: 12px;
     line-height: 1.5;
+    min-height: 30px;
+    height: 30px;
 }
 
 .meter-settings-btn {
@@ -2220,39 +2337,36 @@
     gap: 16px;
 }
 
-/* App Settings dialog (index.html #app-settings-dialog, renderer/modules/settings.js) */
-.app-settings-dialog {
-    background: var(--card-bg, #1a1a1a);
-    border: 1px solid var(--border-color);
-    border-radius: 12px;
-    padding: 0;
-    width: min(720px, 92vw);
-    max-width: 720px;
-    max-height: 85vh;
-    overflow: hidden;
+/* Settings: a page over the main area (index.html #app-settings-dialog,
+   renderer/modules/settings.js). openSettings() sets `top` to the title bar's bottom. */
+.app-settings-page {
+    position: fixed;
+    top: 60px;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 50;
+    display: grid;
+    grid-template-columns: 200px minmax(0, 1fr);
+    background: var(--bg-primary, var(--card-bg, #1a1a1a));
     color: var(--text-primary);
-    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
 }
 
-.app-settings-dialog[open] {
+.app-settings-page[hidden] {
+    display: none;
+}
+
+.app-settings-side {
     display: flex;
     flex-direction: column;
+    gap: 4px;
+    padding: 14px 10px;
+    border-right: 1px solid var(--border-color);
+    overflow-y: auto;
 }
 
-.app-settings-dialog::backdrop {
-    background: rgba(0, 0, 0, 0.55);
-}
-
-.app-settings-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 14px 20px 12px;
-    border-bottom: 1px solid var(--border-color);
-}
-
-.app-settings-header h2 {
-    margin: 0;
+.app-settings-side h2 {
+    margin: 4px 10px 8px;
     font-size: 16px;
     font-weight: 600;
     color: var(--text-primary);
@@ -2260,24 +2374,21 @@
 
 .settings-tabs {
     display: flex;
+    flex-direction: column;
     gap: 2px;
-    padding: 0 12px;
-    border-bottom: 1px solid var(--border-color);
-    overflow-x: auto;
-    flex-shrink: 0;
 }
 
 .settings-tab {
-    padding: 10px 16px;
+    padding: 8px 10px;
     border: none;
-    border-bottom: 3px solid transparent;
+    border-radius: 6px;
     background: transparent;
     color: var(--text-secondary);
     font-size: var(--font-size-sm, 0.875rem);
     font-weight: var(--font-weight-medium, 500);
+    text-align: left;
     cursor: pointer;
     white-space: nowrap;
-    transition: all var(--transition-fast, 0.15s ease);
 }
 
 .settings-tab:hover {
@@ -2286,8 +2397,7 @@
 }
 
 .settings-tab.active {
-    color: var(--color-primary);
-    border-bottom-color: var(--color-primary);
+    color: var(--text-primary);
     background: var(--color-primary-light);
 }
 
@@ -2297,11 +2407,244 @@
 }
 
 .app-settings-body {
-    padding: 16px 20px 20px;
+    padding: 20px 28px 32px;
     overflow-y: auto;
     min-height: 0;
-    flex: 1;
 }
+
+.app-settings-body .settings-panel {
+    max-width: 720px;
+}
+
+/* One group of settings: a titled box with a line of help at most. */
+.settings-group {
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    background: var(--card-bg);
+    padding: 14px 16px;
+    margin-bottom: 14px;
+}
+
+.settings-group-title {
+    margin: 0 0 8px;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.settings-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
+}
+
+.settings-row-center {
+    align-items: center;
+}
+
+.settings-row-center .settings-group-title,
+.settings-row-center .settings-help {
+    margin: 0;
+}
+
+.settings-row-grow {
+    flex: 1;
+    min-width: 0;
+}
+
+.settings-row-port {
+    width: 110px;
+}
+
+.app-settings-page .settings-row-port .sv-props-input[type="number"] {
+    width: 100%;
+}
+
+.settings-more {
+    margin-top: 6px;
+}
+
+.settings-more > summary {
+    display: inline-block;
+    padding: 4px 0;
+    color: var(--color-primary);
+    font-size: 0.8125rem;
+    cursor: pointer;
+    list-style: none;
+}
+
+.settings-more > summary::-webkit-details-marker {
+    display: none;
+}
+
+.settings-more > summary:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+}
+
+.settings-more[open] > summary {
+    margin-bottom: 6px;
+}
+
+.settings-switches {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 20px;
+}
+
+.settings-switches > .settings-switch:first-child {
+    grid-column: 1 / -1;
+}
+
+.app-settings-page .btn-small {
+    min-height: 30px;
+    height: 30px;
+    padding: 2px 12px;
+}
+
+.app-settings-page .network-inline {
+    align-items: center;
+}
+
+.settings-row > .sv-props-field {
+    margin-bottom: 0;
+}
+
+.settings-group > :last-child,
+.settings-group .sv-props-field:last-child {
+    margin-bottom: 0;
+}
+
+.network-pairing .network-pairing-qr {
+    margin: 0;
+}
+
+/* A list or a number is as wide as what it holds, not as the page. */
+.app-settings-page .sv-props-select {
+    width: auto;
+    min-width: 200px;
+    max-width: 320px;
+}
+
+.app-settings-page .sv-props-input[type="number"],
+.app-settings-page #global-timing-ms {
+    width: 120px;
+}
+
+.app-settings-page .settings-group .sv-props-field > .sv-props-label:not(:has(input)) {
+    display: block;
+    margin-bottom: 4px;
+}
+
+/* The pairing code: a click makes it larger. */
+.network-pairing-enlarge {
+    display: block;
+    flex-shrink: 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+    cursor: zoom-in;
+    border-radius: 6px;
+}
+
+.network-pairing-enlarge[aria-expanded="true"] {
+    cursor: zoom-out;
+}
+
+.network-pairing-enlarge:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+}
+
+.network-pairing-enlarge .network-pairing-qr {
+    display: block;
+}
+
+.settings-row--qr-large {
+    flex-direction: column;
+}
+
+.settings-row--qr-large .network-pairing-qr {
+    width: min(360px, 100%);
+}
+
+/* Settings in the title bar: a plain gear at the far right. The updater's own button
+   (#update-panel) stays in the page for its state but is not shown; Settings › Updates
+   has the button, and the gear carries a dot while an update is waiting. */
+.titlebar-actions > .update-panel {
+    display: none;
+}
+
+.nav-settings {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+.nav-settings:hover {
+    color: var(--text-primary);
+    background: var(--bg-hover);
+}
+
+.nav-settings:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 1px;
+}
+
+.nav-settings-icon {
+    display: block;
+}
+
+/* While Settings is shown the gear is a cross: the same button closes it. */
+.nav-settings-close,
+.tab-navigation.settings-open .nav-settings-icon,
+.tab-navigation.settings-open .nav-settings-dot {
+    display: none;
+}
+
+.tab-navigation.settings-open .nav-settings-close {
+    display: block;
+}
+
+.nav-settings-dot {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--color-primary);
+}
+
+.nav-settings-dot[hidden] {
+    display: none;
+}
+
+.tab-navigation.settings-open .tab-button.active {
+    color: var(--text-secondary);
+    border-bottom-color: transparent;
+    background: transparent;
+}
+
+.tab-navigation.settings-open .nav-settings {
+    color: var(--text-primary);
+    background: var(--bg-hover);
+}
+
+.settings-link {
+    padding-left: 0;
+    color: var(--color-primary);
+}
+
 
 .settings-panel[hidden] {
     display: none !important;
@@ -2389,7 +2732,8 @@
 }
 
 .network-pairing-qr {
-    width: 220px;
+    width: 132px;
+    flex-shrink: 0;
     max-width: 100%;
     margin: 6px 0 8px;
     border: 1px solid var(--border-medium);
@@ -3017,11 +3361,8 @@
 }
 
 
-/* A Meter of another Meter Host (renderer/modules/paired-hosts.js): marked on the card's
-   edge and by name, so it is never taken for one connected to this computer. */
-.meter-card.meter-card-remote {
-    border-left: 4px solid var(--accent-primary);
-}
+/* A Meter of another Meter Host (renderer/modules/paired-hosts.js): marked by name and
+   under its Meter Host's heading, so it is never taken for one connected to this computer. */
 
 .meter-remote-badge {
     display: inline-block;
@@ -3094,11 +3435,22 @@
     color: var(--text-primary);
 }
 
+/* A line between one Meter Host and the next; none above the first, nor straight under
+   a Site's heading, which has its own. */
 .board-section-host {
-    padding: 2px 2px 0;
+    border-top: 1px solid var(--border-color, rgba(128, 128, 128, 0.3));
+    padding: 14px 2px 0;
+    margin-top: 6px;
     font-size: 14px;
     font-weight: 600;
     color: var(--text-primary);
+}
+
+.meter-board > .board-section-host:first-child,
+.board-section-site + .board-section-host {
+    border-top: none;
+    padding-top: 2px;
+    margin-top: 0;
 }
 
 .board-section-detail {
