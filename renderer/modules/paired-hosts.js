@@ -220,6 +220,7 @@
         this.pairedHosts = new Map();
         if (!this._pairedAvailable()) return Promise.resolve(false);
         api().onPairedHostsEvent?.(event => this._pairedOnEvent(event));
+        this._sectionBind();
         return this._pairedSubscribe();
     };
 
@@ -380,21 +381,25 @@
             return `${n} ${n === 1 ? 'meter' : 'meters'}`;
         };
         const section = (keyPin) => {
-            if (self && keyPin === self.id) return { id: 'host:self', kind: 'host', host: null, title: 'This computer', remote: false, detail: count(null) };
+            if (self && keyPin === self.id) return { id: 'host:self', kind: 'host', host: null, title: 'This computer', remote: false, detail: count(null), menu: true };
             const link = this.pairedHosts?.get(keyPin);
             // A Meter Host a Site names that this computer is not paired with is not on
             // the board: nothing can be done with it here. It is listed in Settings ›
             // Network › Other Meter Hosts, which is where it is paired.
             if (!link) return null;
             const state = link.state === 'connected' ? count(keyPin) : (link.error || STATE_TEXT[link.state] || link.state);
-            return { id: `host:${keyPin}`, kind: 'host', host: keyPin, title: link.name, remote: true, detail: state };
+            // What puts it right is offered beside its name, and only while something is wrong.
+            const fix = link.state === 'needs-password' ? { action: 'password', label: 'Type password' }
+                : (link.state === 'unreachable' || link.state === 'wrong-key' || link.state === 'too-old') ? { action: 'retry', label: 'Try again' }
+                : null;
+            return { id: `host:${keyPin}`, kind: 'host', host: keyPin, title: link.name, remote: true, detail: state, menu: true, ...(fix ? { fix } : {}) };
         };
         const out = [];
         const placed = new Set();
         for (const site of sites) {
             const members = site.hosts.map(h => section(h.k)).filter(Boolean);
             if (!members.length) continue;
-            out.push({ id: `site:${site.id}`, kind: 'site', title: site.name });
+            out.push({ id: `site:${site.id}`, kind: 'site', title: site.name, menu: true });
             for (const member of members) { out.push(member); placed.add(member.id); }
         }
         const rest = [];
@@ -594,7 +599,294 @@
         const esc = (value) => this.escapeHtml(value);
         const remote = section.remote ? '<span class="meter-remote-badge">Remote</span>' : '';
         const detail = section.detail ? `<span class="board-section-detail">${esc(section.detail)}</span>` : '';
-        return `<div class="board-section board-section-${section.kind === 'site' ? 'site' : 'host'}${section.remote ? ' board-section-remote' : ''}" data-section-id="${esc(section.id)}" role="heading" aria-level="2"><span class="board-section-title">${esc(section.title)}</span>${remote}${detail}</div>`;
+        const fix = section.fix ? `<button type="button" class="btn btn-secondary btn-small board-section-fix" data-section-action="${esc(section.fix.action)}" aria-label="${esc(section.fix.label)}, ${esc(section.title)}">${esc(section.fix.label)}</button>` : '';
+        const more = section.menu ? `<button type="button" class="board-section-more" data-section-action="menu" aria-haspopup="menu" aria-expanded="false" aria-label="More for ${esc(section.title)}" title="More"><span aria-hidden="true">⋯</span></button>` : '';
+        const actions = fix || more ? `<span class="board-section-actions">${fix}${more}</span>` : '';
+        return `<div class="board-section board-section-${section.kind === 'site' ? 'site' : 'host'}${section.remote ? ' board-section-remote' : ''}" data-section-id="${esc(section.id)}"><span class="board-section-head" role="heading" aria-level="2"><span class="board-section-title">${esc(section.title)}</span>${remote}${detail}</span>${actions}</div>`;
+    };
+
+    // ─── What a heading offers: a fix while something is wrong, and a menu ────
+
+    // The menu of a heading, by what it is a heading of.
+    P._sectionMenu = function(section) {
+        if (!section || !section.menu) return [];
+        if (section.kind === 'site') return [{ id: 'rename-site', label: 'Rename…' }, { id: 'remove-site', label: 'Remove…' }];
+        if (!section.host) return [{ id: 'site', label: 'Move to a site…' }];
+        return [{ id: 'rename', label: 'Rename…' }, { id: 'site', label: 'Move to a site…' }, { id: 'forget', label: 'Forget…' }];
+    };
+
+    P._sectionFor = function(id) {
+        return (this._boardSections() || []).find(section => section.id === id) || null;
+    };
+
+    P._sectionMenuButton = function(id) {
+        const head = [...document.querySelectorAll('.board-section')].find(el => el.dataset && el.dataset.sectionId === id);
+        return head ? head.querySelector('[data-section-action="menu"]') : null;
+    };
+
+    P._boardMenuClose = function(refocus) {
+        const menu = document.getElementById('board-menu');
+        const id = this._boardMenuFor;
+        if (!menu || !id) return;
+        this._boardMenuFor = null;
+        menu.hidden = true;
+        menu.textContent = '';
+        const button = this._sectionMenuButton(id);
+        if (!button) return;
+        button.setAttribute('aria-expanded', 'false');
+        if (refocus) { try { button.focus(); } catch (_) { /* not on screen */ } }
+    };
+
+    P._boardMenuOpen = function(button, id) {
+        const menu = document.getElementById('board-menu');
+        if (!menu) return;
+        if (this._boardMenuFor === id) { this._boardMenuClose(true); return; }
+        this._boardMenuClose(false);
+        const section = this._sectionFor(id);
+        const items = this._sectionMenu(section);
+        if (!items.length) return;
+        menu.textContent = '';
+        for (const item of items) {
+            const el = document.createElement('button');
+            el.type = 'button';
+            el.className = 'board-menu-item';
+            el.setAttribute('role', 'menuitem');
+            el.setAttribute('data-menu-item', item.id);
+            el.tabIndex = -1;
+            el.textContent = item.label;
+            menu.appendChild(el);
+        }
+        menu.setAttribute('aria-label', `More for ${section.title}`);
+        menu.hidden = false;
+        const at = button.getBoundingClientRect();
+        menu.style.top = `${Math.round(at.bottom + 4)}px`;
+        menu.style.left = `${Math.round(Math.max(8, Math.min(at.left, window.innerWidth - menu.offsetWidth - 8)))}px`;
+        button.setAttribute('aria-expanded', 'true');
+        this._boardMenuFor = id;
+        try { menu.firstElementChild.focus(); } catch (_) { /* not on screen */ }
+    };
+
+    P._boardMenuKey = function(event) {
+        const menu = document.getElementById('board-menu');
+        if (!menu || menu.hidden) return;
+        const items = [...menu.querySelectorAll('[data-menu-item]')];
+        const at = items.indexOf(document.activeElement);
+        const go = (index) => { event.preventDefault(); try { items[(index + items.length) % items.length].focus(); } catch (_) { /* gone */ } };
+        if (event.key === 'ArrowDown') go(at + 1);
+        else if (event.key === 'ArrowUp') go(at - 1);
+        else if (event.key === 'Home') go(0);
+        else if (event.key === 'End') go(items.length - 1);
+        else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); this._boardMenuClose(true); }
+        else if (event.key === 'Tab') this._boardMenuClose(false);
+    };
+
+    // One listener for every heading: the board draws its headings again and again.
+    P._sectionBind = function() {
+        if (this._sectionBound || typeof document.addEventListener !== 'function') return;
+        this._sectionBound = true;
+        document.addEventListener('click', (event) => {
+            const item = event.target?.closest?.('#board-menu [data-menu-item]');
+            if (item) {
+                const id = this._boardMenuFor;
+                this._boardMenuClose(true);
+                if (id) this._sectionDo(id, item.getAttribute('data-menu-item'));
+                return;
+            }
+            const button = event.target?.closest?.('[data-section-action]');
+            const head = button?.closest?.('[data-section-id]');
+            if (!button || !head) { this._boardMenuClose(false); return; }
+            const id = head.getAttribute('data-section-id');
+            const action = button.getAttribute('data-section-action');
+            if (action === 'menu') this._boardMenuOpen(button, id);
+            else { this._boardMenuClose(false); this._sectionDo(id, action); }
+        });
+        document.getElementById('board-menu')?.addEventListener('keydown', (event) => this._boardMenuKey(event));
+        window.addEventListener?.('resize', () => this._boardMenuClose(false));
+        document.addEventListener('scroll', () => this._boardMenuClose(false), true);
+    };
+
+    // What a heading's button or menu line does. Every change is asked of the main
+    // process, which decides; what is drawn here follows its answer.
+    P._sectionDo = async function(id, action) {
+        const section = this._sectionFor(id);
+        if (!section) return;
+        const ask = async (call) => { try { return await call(); } catch (error) { return { success: false, error: error.message }; } };
+        const problem = (res) => (res && res.success ? null : this._pairedFailureText(res));
+        if (section.kind === 'site') {
+            const siteId = id.slice(5);
+            if (action === 'rename-site') {
+                this._boardAsk({
+                    title: 'Rename the site', ok: 'Rename',
+                    about: 'The name changes for everyone the site is shared with.',
+                    text: { label: 'Name of the site', value: section.title, maxlength: 48 },
+                    submit: async ({ text }) => {
+                        if (!text.trim()) return 'Type a name for the site.';
+                        const res = await ask(() => api().pairedHostsRenameSite(siteId, text));
+                        this._pairedTakeSites(res);
+                        return problem(res);
+                    },
+                });
+            } else if (action === 'remove-site') {
+                if (!window.confirm(`Remove the site ${section.title}?\n\nIts Meter Hosts stay paired and are then in no site. The site is removed for everyone it is shared with.`)) return;
+                const res = await ask(() => api().pairedHostsRemoveSite(siteId));
+                if (!(res && res.success)) this.appendOutput?.(`The site ${section.title} was not removed: ${this._pairedFailureText(res)}`);
+                this._pairedTakeSites(res);
+            }
+            return;
+        }
+        const hostId = section.host || (this._selfHost && this._selfHost.id);
+        if (!hostId) return;
+        const name = section.title;
+        if (action === 'retry') {
+            const res = await ask(() => api().pairedHostTryAgain(hostId));
+            if (!(res && res.success)) this.appendOutput?.(`${name}: ${this._pairedFailureText(res)}`);
+        } else if (action === 'password') {
+            this._boardAsk({
+                title: `Password for ${name}`, ok: 'Connect',
+                about: 'Type the network password that is set on that computer. It is sent only to that computer.',
+                text: { label: 'Network password', type: 'password', maxlength: 1024 },
+                submit: async ({ text }) => {
+                    if (!text) return 'Type the password first.';
+                    const res = await ask(() => api().pairedHostSetPassword(hostId, text));
+                    if (res && res.success) this._refreshPairedHosts();
+                    return problem(res);
+                },
+            });
+        } else if (action === 'rename') {
+            this._boardAsk({
+                title: `Rename ${name}`, ok: 'Rename',
+                about: 'The name is for this computer only. It does not change on the Meter Host.',
+                text: { label: 'Name', value: name, maxlength: 48 },
+                submit: async ({ text }) => {
+                    if (!text.trim()) return 'Type a name.';
+                    const res = await ask(() => api().pairedHostRename(hostId, text));
+                    if (res && res.success) this._refreshPairedHosts();
+                    return problem(res);
+                },
+            });
+        } else if (action === 'site') {
+            const sites = this._sites || [];
+            const current = sites.find(site => site.hosts.some(h => h.k === hostId));
+            this._boardAsk({
+                title: `Site for ${name}`, ok: 'Move',
+                about: 'A site groups Meter Hosts that belong together. It is shared with every Meter Host in it that allows sites.',
+                choice: {
+                    label: 'Site', value: current ? current.id : '',
+                    options: [{ value: '', text: 'No site' }].concat(sites.map(site => ({ value: site.id, text: site.name })), { value: NEW_SITE, text: 'New site…' }),
+                },
+                text: { label: 'Name of the new site', maxlength: 48, when: (choice) => choice === NEW_SITE },
+                submit: async ({ choice, text }) => {
+                    if (choice === NEW_SITE && !String(text || '').trim()) return 'Type a name for the new site.';
+                    const res = await ask(() => api().pairedHostSetSite(hostId, choice === NEW_SITE ? { name: text } : (choice ? { id: choice } : null)));
+                    this._pairedTakeSites(res);
+                    return problem(res);
+                },
+            });
+        } else if (action === 'forget' && section.host) {
+            if (!window.confirm(`Forget ${name}?\n\nIts meters leave this window and its password is deleted from this computer. A site that names it still does.`)) return;
+            const res = await ask(() => api().pairedHostForget(hostId));
+            if (!(res && res.success)) this.appendOutput?.(`${name} was not forgotten: ${this._pairedFailureText(res)}`);
+            this._refreshPairedHosts();
+        }
+    };
+
+    // ─── One small question (index.html #board-ask-dialog) ────────────────────
+    //
+    // A name, a password or a choice of Site, asked over the board. spec: title, about,
+    // ok, choice { label, value, options }, text { label, type, value, maxlength, when },
+    // and submit(values), which answers with what went wrong or nothing. It stays open
+    // until submit has nothing to say, and what was typed never stays in the page.
+
+    const ASK_IDS = ['dialog', 'title', 'close', 'about', 'choice-field', 'choice-label', 'choice', 'text-field', 'text-label', 'text', 'cancel', 'ok', 'status'];
+
+    P._boardAskEls = function() {
+        const els = {};
+        for (const id of ASK_IDS) els[id] = document.getElementById(`board-ask-${id}`);
+        return els.dialog && els.text && els.choice && els.ok ? els : null;
+    };
+
+    P._boardAskShow = function() {
+        const els = this._boardAskEls();
+        const spec = this._boardAskSpec;
+        if (!els || !spec) return;
+        const wanted = Boolean(spec.text) && (typeof spec.text.when !== 'function' || spec.text.when(els.choice.value));
+        if (els['text-field']) els['text-field'].hidden = !wanted;
+    };
+
+    P._boardAskClose = function() {
+        const els = this._boardAskEls();
+        if (!els) return;
+        els.text.value = '';
+        this._boardAskSpec = null;
+        this._boardAskBusy = false;
+        try { if (els.dialog.open && typeof els.dialog.close === 'function') els.dialog.close(); } catch (_) { /* not open */ }
+    };
+
+    P._boardAskSubmit = async function() {
+        const els = this._boardAskEls();
+        const spec = this._boardAskSpec;
+        if (!els || !spec || this._boardAskBusy) return;
+        const shown = !(els['text-field'] && els['text-field'].hidden);
+        const values = { choice: spec.choice ? els.choice.value : null, text: spec.text && shown ? els.text.value : '' };
+        this._boardAskBusy = true;
+        els.ok.disabled = true;
+        let problem;
+        try { problem = await spec.submit(values); } catch (_) { problem = 'That did not work.'; }
+        if (this._boardAskSpec !== spec) return; // closed meanwhile
+        this._boardAskBusy = false;
+        els.ok.disabled = false;
+        if (problem) {
+            if (els.status) els.status.textContent = problem;
+            if (spec.text && spec.text.type === 'password') els.text.value = '';
+            return;
+        }
+        this._boardAskClose();
+    };
+
+    P._boardAsk = function(spec) {
+        const els = this._boardAskEls();
+        if (!els || !spec || typeof spec.submit !== 'function') return false;
+        if (!this._boardAskBound) {
+            this._boardAskBound = true;
+            els.ok.addEventListener('click', () => this._boardAskSubmit());
+            els.cancel?.addEventListener('click', () => this._boardAskClose());
+            els.close?.addEventListener('click', () => this._boardAskClose());
+            els.choice.addEventListener('change', () => { this._boardAskShow(); if (els['text-field'] && !els['text-field'].hidden) { try { els.text.focus(); } catch (_) { /* not on screen */ } } });
+            els.text.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); this._boardAskSubmit(); } });
+            // Escape, or anything else that closes it: nothing typed stays in the page.
+            els.dialog.addEventListener('close', () => { els.text.value = ''; this._boardAskSpec = null; this._boardAskBusy = false; });
+        }
+        this._boardAskSpec = spec;
+        this._boardAskBusy = false;
+        els.ok.disabled = false;
+        els.ok.textContent = spec.ok || 'OK';
+        if (els.title) els.title.textContent = spec.title || '';
+        if (els.about) els.about.textContent = spec.about || '';
+        if (els.status) els.status.textContent = '';
+        if (els['choice-field']) els['choice-field'].hidden = !spec.choice;
+        els.choice.textContent = '';
+        if (spec.choice) {
+            if (els['choice-label']) els['choice-label'].textContent = spec.choice.label || '';
+            for (const entry of spec.choice.options || []) {
+                const option = document.createElement('option');
+                option.value = entry.value;
+                option.textContent = entry.text;
+                els.choice.appendChild(option);
+            }
+            els.choice.value = spec.choice.value || '';
+        }
+        const text = spec.text || {};
+        els.text.type = text.type === 'password' ? 'password' : 'text';
+        els.text.value = text.value || '';
+        els.text.maxLength = Number.isFinite(text.maxlength) ? text.maxlength : 256;
+        if (els['text-label']) els['text-label'].textContent = text.label || '';
+        this._boardAskShow();
+        try {
+            if (!els.dialog.open && typeof els.dialog.showModal === 'function') els.dialog.showModal();
+        } catch (_) { /* already open */ }
+        const first = spec.choice ? els.choice : els.text;
+        try { first.focus(); if (first === els.text && typeof first.select === 'function') first.select(); } catch (_) { /* not on screen */ }
+        return true;
     };
 
     P._refreshPairedHosts = async function() {

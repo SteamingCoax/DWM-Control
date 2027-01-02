@@ -3453,6 +3453,85 @@
     margin-top: 0;
 }
 
+.board-section-head {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    min-width: 0;
+}
+
+.board-section-actions {
+    display: inline-flex;
+    align-items: center;
+    align-self: center;
+    gap: 6px;
+}
+
+.board-section-more {
+    width: 26px;
+    height: 22px;
+    padding: 0;
+    border: none;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--text-secondary, var(--text-primary));
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.board-section-more:hover,
+.board-section-more[aria-expanded="true"] {
+    background: var(--bg-hover, rgba(128, 128, 128, 0.18));
+    color: var(--text-primary);
+}
+
+.board-section-more:focus-visible,
+.board-menu-item:focus-visible {
+    outline: 2px solid var(--accent-color, #4a9eff);
+    outline-offset: 1px;
+}
+
+/* The menu of a heading. It sits over the page, not in the board, which is drawn again
+   whenever a Meter Host has news. */
+.board-menu {
+    position: fixed;
+    z-index: 1200;
+    min-width: 170px;
+    padding: 4px;
+    display: flex;
+    flex-direction: column;
+    background: var(--card-bg);
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.3));
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+
+.board-menu[hidden] {
+    display: none;
+}
+
+.board-menu-item {
+    padding: 7px 10px;
+    border: none;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.board-menu-item:hover,
+.board-menu-item:focus {
+    background: var(--bg-hover, rgba(128, 128, 128, 0.18));
+}
+
+#board-ask-choice {
+    width: 100%;
+}
+
 .board-section-detail {
     font-size: 12px;
     font-weight: 400;

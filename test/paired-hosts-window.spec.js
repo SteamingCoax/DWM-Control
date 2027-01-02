@@ -676,7 +676,7 @@ describe('the Control tab grouped by Site and Meter Host', () => {
     ]);
     const tower = ctl._boardSections().find((s) => s.title === 'Tower');
     assert.equal(tower.remote, true);
-    assert.match(ctl._boardSectionHtml(tower), /class="board-section board-section-host board-section-remote"[^>]*role="heading"/);
+    assert.match(ctl._boardSectionHtml(tower), /class="board-section board-section-host board-section-remote"[^>]*><span class="board-section-head" role="heading" aria-level="2">/);
     assert.match(ctl._boardSectionHtml(tower), /meter-remote-badge">Remote</);
     assert.doesNotMatch(ctl._boardSectionHtml(ctl._boardSections().find((s) => s.title === 'This computer')), /Remote/);
   });

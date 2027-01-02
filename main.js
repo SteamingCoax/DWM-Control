@@ -952,6 +952,8 @@ ipcMain.handle('paired-host-add', pairedHostsAnswer(async (hosts, { code, passwo
 }));
 ipcMain.handle('paired-host-set-password', pairedHostsAnswer(async (hosts, { id, password }) => pairedHostsChanged(await hosts.setPassword(id, password), id)));
 ipcMain.handle('paired-host-rename', pairedHostsAnswer((hosts, { id, name }) => pairedHostsChanged(hosts.rename(id, name))));
+// Try again now: the button on a Meter Host's heading while it is out of reach.
+ipcMain.handle('paired-host-try-again', pairedHostsAnswer((hosts, { id }) => (hosts.list().hosts.some((host) => host.id === id) ? getHostLinks().tryAgain(id) : { success: false, code: 'NO_HOST', error: 'That Meter Host is not paired.' })));
 // Forgetting is about this computer only: a Site that names the Meter Host still does,
 // for everyone it is shared with, and shows it here as not paired.
 ipcMain.handle('paired-host-forget', pairedHostsAnswer((hosts, { id }) => pairedHostsChanged(hosts.forget(id))));

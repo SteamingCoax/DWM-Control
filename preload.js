@@ -124,6 +124,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   pairedHostAdd: (code, password) => ipcRenderer.invoke('paired-host-add', { code, password }),
   pairedHostSetPassword: (id, password) => ipcRenderer.invoke('paired-host-set-password', { id, password }),
   pairedHostRename: (id, name) => ipcRenderer.invoke('paired-host-rename', { id, name }),
+  pairedHostTryAgain: (id) => ipcRenderer.invoke('paired-host-try-again', { id }),
   pairedHostForget: (id) => ipcRenderer.invoke('paired-host-forget', { id }),
   pairedHostsSubscribe: (opts) => ipcRenderer.invoke('paired-hosts-subscribe', opts),
   pairedHostRawWrite: (key, data) => ipcRenderer.invoke('paired-host-raw-write', { key, data }),
