@@ -2526,19 +2526,25 @@
     width: min(360px, 100%);
 }
 
-/* Settings in the title bar: it looks like the app's tabs, and is the one that is lit
-   while the Settings page is shown. */
+/* Settings in the title bar: a plain gear at the far right. The updater's own button
+   (#update-panel) stays in the page for its state but is not shown; Settings › Updates
+   has the button, and the gear carries a dot while an update is waiting. */
+.titlebar-actions > .update-panel {
+    display: none;
+}
+
 .nav-settings {
-    align-self: stretch;
-    padding: var(--space-4, 16px) var(--space-6, 24px);
-    white-space: nowrap;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    padding: 0;
     border: none;
-    border-bottom: 3px solid transparent;
+    border-radius: 8px;
     background: transparent;
     color: var(--text-secondary);
-    font: inherit;
-    font-size: var(--font-size-sm, 0.875rem);
-    font-weight: var(--font-weight-medium, 500);
     cursor: pointer;
 }
 
@@ -2549,7 +2555,25 @@
 
 .nav-settings:focus-visible {
     outline: 2px solid var(--color-primary);
-    outline-offset: -2px;
+    outline-offset: 1px;
+}
+
+.nav-settings-icon {
+    display: block;
+}
+
+.nav-settings-dot {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--color-primary);
+}
+
+.nav-settings-dot[hidden] {
+    display: none;
 }
 
 .tab-navigation.settings-open .tab-button.active {
@@ -2560,7 +2584,6 @@
 
 .tab-navigation.settings-open .nav-settings {
     color: var(--color-primary);
-    border-bottom-color: var(--color-primary);
     background: var(--color-primary-light);
 }
 

@@ -364,7 +364,40 @@
     document.getElementById('settings-check-updates')?.addEventListener('click', () => {
       document.getElementById('update-button')?.click();
     });
+    this._settingsFollowUpdateButton();
     return this._refreshSettingsUpdates();
+  };
+
+  // The updater keeps its state on #update-button, which is no longer shown in the title
+  // bar. The button in Settings › Updates says and does the same, and the gear carries a
+  // dot while an update is waiting to be downloaded or installed.
+  P._settingsShowUpdateState = function() {
+    const source = document.getElementById('update-button');
+    if (!source) return null;
+    const text = String(source.querySelector?.('.update-text')?.textContent || '').trim();
+    const idle = !text || text === 'Check Updates';
+    const has = (name) => Boolean(source.classList?.contains?.(name));
+    const waiting = has('available') || has('ready-to-install');
+    const button = document.getElementById('settings-check-updates');
+    if (button) {
+      button.textContent = idle ? 'Check for updates now' : text;
+      button.disabled = source.disabled === true;
+    }
+    const dot = document.getElementById('settings-update-dot');
+    if (dot) dot.hidden = !waiting;
+    const gear = document.getElementById('settings-button');
+    if (gear) {
+      gear.setAttribute('aria-label', waiting ? 'Settings, an update is available' : 'Settings');
+    }
+    return { text: idle ? '' : text, waiting };
+  };
+
+  P._settingsFollowUpdateButton = function() {
+    const source = document.getElementById('update-button');
+    this._settingsShowUpdateState();
+    if (!source || this._settingsUpdateObserver || typeof MutationObserver !== 'function') return;
+    this._settingsUpdateObserver = new MutationObserver(() => this._settingsShowUpdateState());
+    this._settingsUpdateObserver.observe(source, { attributes: true, childList: true, subtree: true, characterData: true });
   };
 
   // Version label + beta checkbox. Betas are opt-in: the box is unchecked unless the

@@ -83,8 +83,7 @@ test('index.html accessibility', async (t) => {
     // #theme-select moved into the Settings dialog (rendered by settings.js, labelled by <label for>).
     const settingsBtn = findById(html, 'settings-button');
     assert.ok(settingsBtn, '#settings-button exists');
-    // It is named by its own text now, not by an icon with a label.
-    assert.match(html, /id="settings-button"[^>]*>Settings</, 'settings-button says Settings');
+    assert.strictEqual(settingsBtn.attrs['aria-label'], 'Settings', 'settings-button has aria-label="Settings"');
 
     const clearBtn = findById(html, 'clear-file-btn');
     assert.ok(clearBtn, '#clear-file-btn exists');

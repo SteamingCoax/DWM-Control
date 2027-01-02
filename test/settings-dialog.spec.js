@@ -31,11 +31,12 @@ function labelFors(markup) {
 }
 
 describe('index.html settings markup', () => {
-  it('has Settings in the title bar, named by its own text', () => {
+  it('has a gear in the title bar with an accessible name, and no update button beside it', () => {
     const btn = findById(html, 'settings-button');
     assert.ok(btn, '#settings-button exists');
     assert.equal(btn.tag.toLowerCase(), 'button');
-    assert.match(html, /id="settings-button"[^>]*>Settings</);
+    assert.equal(btn.attrs['aria-label'], 'Settings');
+    assert.notEqual(findById(html, 'settings-update-dot').attrs.hidden, undefined, 'no dot until an update waits');
     assert.equal(btn.attrs['aria-controls'], 'app-settings-dialog');
     assert.equal(btn.attrs['aria-expanded'], 'false');
   });
@@ -342,6 +343,51 @@ describe('_bindSettingsPanel', () => {
     assert.deepEqual(channels, ['stable', 'beta']);
     check.handlers.click();
     assert.equal(clicked, 1);
+  });
+
+  it('updates: the Settings button and the gear follow the updater\'s own button', () => {
+    const label = makeElement('span');
+    const source = makeElement('button');
+    source.querySelector = (sel) => (sel === '.update-text' ? label : null);
+    const button = makeElement('button');
+    const dot = makeElement('span');
+    dot.hidden = true;
+    const gear = makeElement('button');
+    const els = { 'update-button': source, 'settings-check-updates': button, 'settings-update-dot': dot, 'settings-button': gear };
+    globalThis.document.getElementById = (id) => els[id] || null;
+    const ctl = makeControlStub();
+
+    label.textContent = 'Check Updates';
+    assert.deepEqual(ctl._settingsShowUpdateState(), { text: '', waiting: false });
+    assert.equal(button.textContent, 'Check for updates now');
+    assert.equal(dot.hidden, true);
+    assert.equal(gear.getAttribute('aria-label'), 'Settings');
+
+    label.textContent = 'Checking...';
+    source.disabled = true;
+    source.classList.add('checking');
+    ctl._settingsShowUpdateState();
+    assert.equal(button.textContent, 'Checking...');
+    assert.equal(button.disabled, true);
+    assert.equal(dot.hidden, true);
+
+    label.textContent = 'Update Available';
+    source.disabled = false;
+    source.classList.remove('checking');
+    source.classList.add('available');
+    ctl._settingsShowUpdateState();
+    assert.equal(button.textContent, 'Update Available');
+    assert.equal(button.disabled, false);
+    assert.equal(dot.hidden, false, 'a dot on the gear while an update waits');
+    assert.equal(gear.getAttribute('aria-label'), 'Settings, an update is available');
+
+    source.classList.remove('available');
+    source.classList.add('ready-to-install');
+    label.textContent = 'Restart to Update';
+    assert.equal(ctl._settingsShowUpdateState().waiting, true);
+
+    els['update-button'] = null;
+    assert.equal(ctl._settingsShowUpdateState(), null);
   });
 
   it('updates: survives a missing bridge and missing extensions methods', async () => {
